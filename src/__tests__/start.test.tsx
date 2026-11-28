@@ -492,7 +492,9 @@ describe('New session', () => {
   it('with no sessions, the column shows a short line and + Session; the chat says the first step', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS });
     const r = await mount(svc);
-    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet.');
+    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New and pick a folder to start one.');
+    // The line names the button as it reads on screen.
+    expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
     expect(r.container.querySelector('#convo')!.textContent).toContain('Start one with + Session.');
     r.unmount();

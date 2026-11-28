@@ -100,7 +100,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         )}
       </header>
       <div className="colbody">
-        {empty && <p className="empty">No {SESSIONS} yet.</p>}
+        {empty && <p className="empty">No {SESSIONS} yet. Press New and pick a folder to start one.</p>}
         {sessions.map((s) => {
           const isSelected = selectedSessionId === s.id;
           const ago = formatAgo(s.last, now);
