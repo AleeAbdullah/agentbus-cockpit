@@ -505,6 +505,8 @@ describe('New session', () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
     expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
+    // No New button here, so the column does not name it: it gives the first step.
+    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
     expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('First add an agent with New in the Agents column. Then start a session.');
     // The line names the Agents column's button as it reads on screen.
     expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');

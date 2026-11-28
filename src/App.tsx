@@ -1798,7 +1798,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         }}
         onAgents={() => setAgentsMenu(true)}
         // New session starts on the selected agent when it is a saved one.
-        // With no agent saved yet, + Session waits: the chat says to add one first.
+        // With no agent saved yet, New waits: the column and the chat say to add one first.
         onNewSession={
           canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
             ? () => setNewSession({ agent: savedAgents?.find((a) => a.id === selectedAgentId)?.id })
@@ -1807,6 +1807,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onRename={renameSession}
         agents={savedAgents}
         empty={personSessions.length === 0}
+        noAgentYet={canStart && canKeepAgents && savedAgents?.length === 0}
         showArchived={showArchived}
         archivedCount={archivedCount}
         onToggleArchived={archivedCount > 0 || showArchived ? () => setShowArchived((v) => !v) : undefined}

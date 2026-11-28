@@ -22,6 +22,8 @@ interface SessionsColumnProps {
   onNewSession?: () => void;
   // True when the service has no sessions at all.
   empty?: boolean;
+  // No agent is saved yet, on a service that keeps them: New waits for one.
+  noAgentYet?: boolean;
   // The latest turn of each session with its events, from the stream. A
   // card whose turn runs shows its live status in place of cost and time.
   live?: LiveTurns;
@@ -42,6 +44,7 @@ interface SessionsColumnProps {
 }
 
 export const SessionsColumn: React.FC<SessionsColumnProps> = ({
+  noAgentYet,
   sessions,
   active,
   selectedSessionId,
@@ -100,7 +103,17 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         )}
       </header>
       <div className="colbody">
-        {empty && <p className="empty">No {SESSIONS} yet. Press New and pick a folder to start one.</p>}
+        {/* The line names the New button only when it is there. With no agent
+            saved it is not: the first step is an agent. */}
+        {empty && (
+          <p className="empty">
+            {onNewSession
+              ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
+              : noAgentYet
+                ? `No ${SESSIONS} yet. Add an agent first.`
+                : `No ${SESSIONS} yet.`}
+          </p>
+        )}
         {sessions.map((s) => {
           const isSelected = selectedSessionId === s.id;
           const ago = formatAgo(s.last, now);
