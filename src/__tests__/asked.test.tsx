@@ -136,15 +136,16 @@ describe('asked work in the conversation', () => {
     r.unmount();
   });
 
-  it('asked work shows at the foot of the conversation: queued, then running, then gone', async () => {
+  it('asked work shows in Waiting on, above the message box: queued, then running, then gone', async () => {
     const s = session([turn('T1', 1, { prompt: 'run codex on this', state: 'running' })]);
     const props = { session: s, selectedTurn: null, onSelectTurn: () => {}, agents: SAVED, live: undefined };
     const asked = (r: { container: HTMLElement }) => r.container.querySelector('.m-asked');
     // Queued behind the asking turn, which still runs.
     const queued = await render(<ConvoColumn {...props} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'queued' }]} />);
     expect(asked(queued)!.textContent).toBe('Codex queued · starts when this turn ends');
-    // It is the last line of the conversation, not a line above it.
-    expect(queued.container.querySelector('#c-msgs .c-in')!.lastElementChild).toBe(asked(queued));
+    // It is a row of the Waiting on list above the message box, not a line of the chat.
+    expect(asked(queued)!.closest('#c-reply .waiting-on .wait-row')).not.toBeNull();
+    expect(queued.container.querySelector('#c-msgs .m-asked')).toBeNull();
     expect(queued.container.querySelector('#c-waiting')).toBeNull();
     expect(asked(queued)!.querySelector('a, button')).toBeNull();
     queued.unmount();

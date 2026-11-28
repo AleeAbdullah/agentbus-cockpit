@@ -1875,6 +1875,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           asked={askedOf(sessionView.id)}
           agentCommands={commands?.ofSession(sessionView.id)}
           onStopCommand={commands?.stop}
+          onStopAsked={cancelQueued}
           onOpenSession={openSession}
           onRename={renameSession}
           applyBar={

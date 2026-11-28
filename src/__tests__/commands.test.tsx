@@ -8,6 +8,7 @@ import { ConvoColumn } from '../components/ConvoColumn';
 import { RunnersPage } from '../components/RunnersPage';
 import { WorkspacesApi } from '../components/Workspaces';
 import { commandEnd, commandIds, CommandsView, shortLine, useCommands } from '../data/commands';
+import { askedType, askedWork } from '../data/askedWork';
 import { ApiCommand, ApiOn, QueueSource, TurnsClient } from '../data/jobs';
 import { buildTurns, createEmptyUsage } from '../data/turns';
 import { RunnerInfo, SessionDetail, WorkspaceRow } from '../types';
@@ -194,5 +195,85 @@ describe('a machine’s commands on the Runners page', () => {
     await click(r.container.querySelector('[data-runner="run_b"]'));
     await flush();
     expect(ids()).toEqual(['c_4']);
+  });
+});
+
+describe('Waiting on: everything a session waits for, above the message box', () => {
+  const session = { id: 's1', title: 'S', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
+  const agents = [{ id: 'codex', name: 'Codex', harness: 'codex', access: 'subscription' }] as never[];
+  const agentWork = { id: 'b1', agent: 'codex', harness: 'codex', turn: 't_b1', state: 'running' as const, sinceMs: now - 65_000, title: 'Build the export button' };
+  const shellWork = { id: 'sh1', agent: 'shell', harness: 'shell', turn: 't_sh1', state: 'running' as const, sinceMs: now - 30_000, title: LONG };
+  const rows = (c: HTMLElement) => [...c.querySelectorAll('#c-reply .waiting-on .wait-row')];
+  const types = (c: HTMLElement) => rows(c).map((r) => r.querySelector('.wait-type')!.textContent);
+
+  it('an asked agent turn and a running command both show, each with its type, how long, and Stop', async () => {
+    const stopAsked = vi.fn(async () => 'stopping' as const);
+    const stopCommand = vi.fn(async () => 'stopping' as const);
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} asked={[agentWork]} onStopAsked={stopAsked}
+        agentCommands={[cmd('c_1', { line: LONG })]} onStopCommand={stopCommand} />
+    );
+    // The list is above the input, not in the chat.
+    expect(r.container.querySelector('#c-msgs .wait-row')).toBeNull();
+    expect(r.container.querySelector('#c-reply .waiting-on .sub-h')!.textContent).toBe('Waiting on');
+    expect(types(r.container)).toEqual(['agent', 'command']);
+    const [a, c] = rows(r.container);
+    expect(a.querySelector('.asked-title')!.textContent).toBe('Build the export button');
+    expect(a.querySelector('.asked-line')!.textContent).toMatch(/^Codex is working on it · 1m \ds$/);
+    expect(c.querySelector('.wait-cmd')!.getAttribute('title')).toBe(LONG);
+    expect(c.querySelector('.wait-cmd')!.textContent!.endsWith('…')).toBe(true);
+    expect(c.querySelector('.asked-line')!.textContent).toMatch(/^running · 2m \ds$/);
+    await click(a.querySelector('.wait-stop'));
+    expect(stopAsked).toHaveBeenCalledWith('t_b1');
+    expect(a.querySelector('.wait-stop')!.textContent).toBe('Stopping…');
+    await click(c.querySelector('.wait-stop'));
+    expect(stopCommand).toHaveBeenCalledWith('c_1');
+  });
+
+  it('a finished one leaves the list, and the list goes with its last row; the output stays under its answer', async () => {
+    const events = [
+      ev({ session: 's1', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'run the gate' }),
+      ev({ session: 's1', kind: 'turn.completed', turn: 'T1', exchange: 'x1', outcome: 'finished' }),
+    ];
+    const s = { ...session, turns: 1, turnsList: buildTurns('s1', events) } as SessionDetail;
+    const view = (asked: (typeof agentWork)[], commands: ApiCommand[]) => (
+      <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={agents} asked={asked} agentCommands={commands} onStopCommand={async () => 'stopping'} />
+    );
+    const r = await render(view([agentWork], [cmd('c_1')]));
+    expect(types(r.container)).toEqual(['agent', 'command']);
+    // The command ends: its row goes, the agent's stays.
+    const done = cmd('c_1', { state: 'finished', exit_code: 0, output: 'ok', duration_ms: 1000 });
+    await act(async () => r.root.render(view([agentWork], [done])));
+    expect(types(r.container)).toEqual(['agent']);
+    // Its output view is still under the answer that started it.
+    expect(r.container.querySelector('#c-msgs [data-command="c_1"] .sh-exit')!.textContent).toBe('✓ exit 0');
+    // The agent's turn ends: nothing is waited on, and the list is gone.
+    await act(async () => r.root.render(view([], [done])));
+    expect(r.container.querySelector('.waiting-on')).toBeNull();
+  });
+
+  it('a turn of the shell agent is a command: typed by its harness, its title the command line, shown once', async () => {
+    // After the fork a command is an asked turn; a /commands row with the same id is not shown twice.
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} asked={[shellWork]} onStopAsked={async () => 'stopping'}
+        agentCommands={[cmd('t_sh1', { line: LONG })]} onStopCommand={async () => 'stopping'} />
+    );
+    expect(types(r.container)).toEqual(['command']);
+    const [row] = rows(r.container);
+    expect(row.querySelector('.wait-cmd')!.getAttribute('title')).toBe(LONG);
+    expect(row.querySelector('.asked-line')!.textContent).toMatch(/^running · (29|3\d)s$/);
+    expect(row.querySelector('.wait-stop')).not.toBeNull();
+  });
+
+  it('asked work carries its turn and its agent’s harness, from the ons and from the origin', () => {
+    const turns = [{ id: 't_sh1', session: 'sh1', agent: 'shell', folder: '/f', state: 'running', started: ago(30) }] as never[];
+    const sessions = [{ id: 's1', title: 'S' }, { id: 'sh1', title: 'make gate', agent: 'shell', origin: { kind: 'asked', session: 's1', turn: 'T1' } }] as never[];
+    const of = (id: string) => (id === 'sh1' ? turns : []);
+    const viaOn = askedWork(sessions, 's1', of, [{ id: 'on_1', event: 'turn.completed', filter: { session: 'sh1' }, session: 's1' }], (id) => (turns as { id: string }[]).find((t) => t.id === id) as never);
+    const viaOrigin = askedWork(sessions, 's1', of);
+    for (const [w] of [viaOn, viaOrigin]) {
+      expect([w.turn, w.harness, w.title, askedType(w)]).toEqual(['t_sh1', 'shell', 'make gate', 'command']);
+    }
+    expect(askedType({ harness: 'codex' })).toBe('agent');
   });
 });

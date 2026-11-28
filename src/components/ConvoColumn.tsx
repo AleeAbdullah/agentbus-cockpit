@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
-import { liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
+import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, turnNotes } from '../data/turns';
 import { Level, QueuedTurn, SavedAgent, SessionDetail, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
 import { useNow } from '../utils/useNow';
@@ -9,7 +9,8 @@ import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/f
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { AskedWork, askedLine, askedReview, queuedWaitMs } from '../data/askedWork';
+import { AskedWork, askedLine, askedReview, askedType, queuedWaitMs } from '../data/askedWork';
+import { commandEnded, shortLine } from '../data/commands';
 import { PencilIcon, TitleEdit } from './TitleEdit';
 import { SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
@@ -79,6 +80,9 @@ interface ConvoColumnProps {
   // The commands this session's turns handed to AgentBus (run_command): each
   // shows under the turn that asked, or at the foot when that turn is not on
   // screen. onStopCommand: absent, no Stop.
+  // Stops a turn this session asked for, by its id (POST
+  // /api/v0/turns/{id}/stop): the Stop of an agent's row in Waiting on.
+  onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
   agentCommands?: ApiCommand[];
   onStopCommand?: (id: string) => Promise<'stopping' | 'not-running'>;
   // The turns the person asked to stop that have not ended yet.
@@ -285,6 +289,36 @@ export function shortTitle(t: string): string {
 // How far off screen a turn's text is read ahead of it, in px.
 const NEAR_PX = 800;
 
+// Stop on a Waiting on row: asks once, says Stopping… until the row goes, and
+// shows a refusal in the API's words. The work ended first: the row goes on
+// the next read, so nothing more is said.
+const WaitStop: React.FC<{ onStop: () => Promise<'stopping' | 'not-running'> }> = ({ onStop }) => {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const stop = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await onStop();
+    } catch (e) {
+      setBusy(false);
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <>
+      <Button kind="link" className="wait-stop" disabled={busy} onClick={stop}>
+        {busy ? 'Stopping…' : 'Stop'}
+      </Button>
+      {err && (
+        <Notice kind="error" inline>
+          {err}
+        </Notice>
+      )}
+    </>
+  );
+};
+
 // A queued message whose Cancel came after its turn started.
 export const TOO_LATE = 'It had already started, so it was not cancelled.';
 
@@ -342,6 +376,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onNearTurns,
   agentCommands,
   onStopCommand,
+  onStopAsked,
   stopping,
   discardedTurns,
   live,
@@ -561,7 +596,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     live === undefined || turn.state !== 'running' ? undefined : turn.detail?.events ?? (live?.turn === turn.id ? live.events : undefined);
   const anyRunning = live !== undefined && session.turnsList.some((t) => t.state === 'running');
   const now = useNow(
-    anyRunning || (asked ?? []).length > 0 || pending.some((p) => p.state === 'queued' && !p.ahead)
+    anyRunning ||
+      (asked ?? []).length > 0 ||
+      (agentCommands ?? []).some((c) => c.state === 'running') ||
+      pending.some((p) => p.state === 'queued' && !p.ahead)
   );
 
   const lastTurn = session.turnsList[turnCount - 1];
@@ -867,16 +905,27 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
 
-  // One line per piece of asked work, at the foot of the conversation where
-  // the agent's own status shows: queued, then running, gone when it ends.
+  // One line per piece of asked work, in the Waiting on list above the
+  // message box: queued, then running, gone when it ends.
   // "review" only when the asking turn's tool call was review_turn.
   const askerRunning = session.turnsList.some((t) => t.state === 'running');
   const askedLines = (asked ?? []).map((w) => {
     const by = w.by ? session.turnsList.find((t) => t.id === w.by) : undefined;
     const events = by ? by.detail?.events ?? (live?.turn === by.id ? live.events : undefined) : undefined;
     const waited = w.state === 'queued' ? queuedWaitMs(w.id) : undefined;
+    // A command (a turn of the shell agent) reads as a command does: its state
+    // and how long it has run, with no agent to name.
+    if (askedType(w) === 'command') {
+      return { w, line: w.state === 'running' ? `running${w.sinceMs !== undefined ? ` · ${formatElapsed(now - w.sinceMs)}` : ''}` : 'queued' };
+    }
     return { w, line: askedLine(w, agentNameOf(w.agent, agents), !!w.review || askedReview(events, w.id), askerRunning, now, waited) };
   });
+
+  // The session's commands still queued or running (GET /api/v0/commands, a
+  // service where a command is not yet an asked turn). One a row of asked
+  // work already shows, as a turn of the shell agent, is left out.
+  const askedTurns = new Set((asked ?? []).map((w) => w.turn).filter(Boolean));
+  const waitingCommands = (agentCommands ?? []).filter((c) => !commandEnded(c) && !askedTurns.has(c.id));
 
   // The chat is prompts and replies, under one header line per turn. A turn's
   // calls and how it continued are in the panel, so opening a turn never
@@ -1141,32 +1190,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
           {pending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
-          {askedLines.map(({ w, line }) => (
-            <div key={w.turn ?? w.id} className="m-live m-asked" role="status" data-asked={w.id} data-state={w.state}>
-              <span className={`live-line ${w.state === 'running' ? 'run' : 'dim'}`}>
-                {w.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
-                <span className="live-text">
-                  {w.title && (
-                    <>
-                      <span className="asked-title" title={w.title}>
-                        {shortTitle(w.title)}
-                      </span>
-                      <span className="sep"> · </span>
-                    </>
-                  )}
-                  <span className="asked-line">
-                    {w.state === 'running' && onOpenSession ? (
-                      <OpenSessionLink session={w.id} onOpen={onOpenSession}>
-                        {line}
-                      </OpenSessionLink>
-                    ) : (
-                      line
-                    )}
-                  </span>
-                </span>
-              </span>
-            </div>
-          ))}
         </div>
       </div>
 
@@ -1178,6 +1201,73 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <button type="button" className="icon-btn c-jump" onClick={jumpToEnd} aria-label="Scroll to the newest message" title="Scroll to the newest message">
               <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />
             </button>
+          </div>
+        )}
+        {(askedLines.length > 0 || waitingCommands.length > 0) && (
+          // Everything this session waits for: the turns it asked other agents
+          // for, and its commands still queued or running. A row goes when its
+          // work ends; the result shows where it always did.
+          <div className="waiting-on" role="group" aria-label="Waiting on">
+            <div className="sub-h first">Waiting on</div>
+            {askedLines.map(({ w, line }) => {
+              const type = askedType(w);
+              return (
+                <div key={w.turn ?? w.id} className="wait-row" data-type={type} data-state={w.state}>
+                  <span className="chip wait-type">{type}</span>
+                  <div className="m-live m-asked" role="status" data-asked={w.id} data-state={w.state}>
+                    <span className={`live-line ${w.state === 'running' ? 'run' : 'dim'}`}>
+                      {w.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
+                      <span className="live-text">
+                        {w.title && (
+                          <>
+                            {type === 'command' ? (
+                              <code className="asked-title wait-cmd" title={w.title}>
+                                $ {shortLine(w.title, 48)}
+                              </code>
+                            ) : (
+                              <span className="asked-title" title={w.title}>
+                                {shortTitle(w.title)}
+                              </span>
+                            )}
+                            <span className="sep"> · </span>
+                          </>
+                        )}
+                        <span className="asked-line">
+                          {w.state === 'running' && onOpenSession ? (
+                            <OpenSessionLink session={w.id} onOpen={onOpenSession}>
+                              {line}
+                            </OpenSessionLink>
+                          ) : (
+                            line
+                          )}
+                        </span>
+                      </span>
+                    </span>
+                  </div>
+                  {w.turn && onStopAsked && <WaitStop onStop={() => onStopAsked(w.turn!)} />}
+                </div>
+              );
+            })}
+            {waitingCommands.map((c) => (
+              <div key={c.id} className="wait-row" data-type="command" data-command={c.id} data-state={c.state}>
+                <span className="chip wait-type">command</span>
+                <div className="m-live wait-text" role="status">
+                  <span className={`live-line ${c.state === 'running' ? 'run' : 'dim'}`}>
+                    {c.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
+                    <span className="live-text">
+                      <code className="asked-title wait-cmd" title={c.line}>
+                        $ {shortLine(c.line, 48)}
+                      </code>
+                      <span className="sep"> · </span>
+                      <span className="asked-line">
+                        {c.state === 'running' ? `running · ${formatElapsed(now - Date.parse(c.created))}` : 'queued'}
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                {onStopCommand && <WaitStop onStop={() => onStopCommand(c.id)} />}
+              </div>
+            ))}
           </div>
         )}
         {approvals}

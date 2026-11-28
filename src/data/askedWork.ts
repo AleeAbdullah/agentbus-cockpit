@@ -25,6 +25,10 @@ export interface AskedWork {
   sinceMs?: number;
   // The asked session's title, from the sessions list.
   title?: string;
+  // The harness of the asked turn's agent. shell is the no-model agent that
+  // runs a command (run_command, once a command is an ordinary asked turn):
+  // the work is then a command, and its session's title its command line.
+  harness?: string;
   // Why queued work waits, from the turn's own fields: ahead is how many of
   // the asked session's turns are before it, and behind the one directly
   // before it (its number and state) when the turn list has it.
@@ -77,7 +81,15 @@ export function askedWork(
     if (s.origin?.kind !== 'asked' || s.origin.session !== session) continue;
     const turns = turnsOf?.(s.id) ?? [];
     const running = turns.find((t) => t.state === 'running');
-    const base = { id: s.id, agent: s.first_agent_id ?? running?.agent_id ?? turns[0]?.agent_id ?? s.agent, by: s.origin.turn, title: s.title || undefined };
+    const queued = turns.find((t) => t.state === 'queued');
+    const base = {
+      id: s.id,
+      agent: s.first_agent_id ?? running?.agent_id ?? turns[0]?.agent_id ?? s.agent,
+      by: s.origin.turn,
+      title: s.title || undefined,
+      turn: (running ?? queued)?.id,
+      harness: (running ?? queued ?? turns[0])?.agent ?? s.agent,
+    };
     if (running || s.open) {
       const at = running?.started ? Date.parse(running.started) : NaN;
       out.push({ ...base, state: 'running', sinceMs: isNaN(at) ? undefined : at });
@@ -112,6 +124,7 @@ function waitedOn(
       state: t.state === 'running' ? 'running' : 'queued',
       sinceMs: isNaN(at) ? undefined : at,
       title: row?.title || undefined,
+      harness: t.agent,
       ...waitOf(t, turnsOf?.(t.session) ?? []),
     });
   };
@@ -179,4 +192,12 @@ export function askedLine(w: AskedWork, name: string, review: boolean, askerRunn
   }
   const what = `${name} ${review ? 'is reviewing' : 'is working on it'}`;
   return w.sinceMs !== undefined ? `${what} · ${formatElapsed(now - w.sinceMs)}` : what;
+}
+
+// The harness of the no-model agent that runs a command.
+export const SHELL_HARNESS = 'shell';
+
+// Whether asked work is a command (its agent's harness is shell) or an agent's turn.
+export function askedType(w: Pick<AskedWork, 'harness'>): 'command' | 'agent' {
+  return w.harness === SHELL_HARNESS ? 'command' : 'agent';
 }
