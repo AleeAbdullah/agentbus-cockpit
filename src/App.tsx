@@ -10,7 +10,7 @@ import { RunnersPage } from './components/RunnersPage';
 import { RUNNERS_PAGE_POLL_MS, useRunners } from './components/RunnersList';
 import { usePage } from './page';
 import { Loading } from './components/Notice';
-import { PRODUCT, Session, SESSION, Sessions, SESSIONS } from './words';
+import { PRODUCT, SESSION, Sessions, SESSIONS } from './words';
 import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
@@ -1900,8 +1900,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               {allSessions.length === 0
                 ? canStart
                   ? savedAgents?.length === 0
-                    ? `First add an agent with + Agent. Then start a ${SESSION}.`
-                    : `Start one with + ${Session}.`
+                    ? `First add an agent with New in the Agents column. Then start a ${SESSION}.`
+                    : `Start one with New in the ${Sessions} column.`
                   : `${Sessions} show here when an agent runs through ${PRODUCT}.`
                 : `Pick a ${SESSION} from the list.`}
             </p>

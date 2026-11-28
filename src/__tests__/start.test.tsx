@@ -489,22 +489,25 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('with no sessions, the column shows a short line and + Session; the chat says the first step', async () => {
+  it('with no sessions, the column shows a short line and New; the chat says the first step', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS });
     const r = await mount(svc);
     expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New and pick a folder to start one.');
     // The line names the button as it reads on screen.
     expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
-    expect(r.container.querySelector('#convo')!.textContent).toContain('Start one with + Session.');
+    // The chat names the same button, as it reads on screen.
+    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('Start one with New in the Sessions column.');
     r.unmount();
   });
 
-  it('with no agent saved, + Session waits and the chat says to add one first', async () => {
+  it('with no agent saved, New waits and the chat says to add one first', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
     expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
-    expect(r.container.querySelector('#convo')!.textContent).toContain('First add an agent with + Agent. Then start a session.');
+    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('First add an agent with New in the Agents column. Then start a session.');
+    // The line names the Agents column's button as it reads on screen.
+    expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');
     r.unmount();
   });
 });
