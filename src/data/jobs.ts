@@ -97,7 +97,8 @@ export interface QueueSource {
   // route, so the cockpit falls back to the asked session's origin.
   listOns?(): Promise<ApiOn[] | null>;
   // A command an agent handed to AgentBus (run_command): GET
-  // /api/v0/commands/{id}; null when the service has no such command.
+  // /api/v0/commands/{id}; null when the service has no such command (404)
+  // or no longer serves the route (410).
   getCommand?(id: string): Promise<ApiCommand | null>;
   // POST /api/v0/commands/{id}/stop: stopping (202), or not-running when it
   // had ended (409).
@@ -175,7 +176,9 @@ export class TurnsClient implements QueueSource {
     const res = await fetch(`${this.address}/api/v0/commands/${encodeURIComponent(id)}`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
-    if (res.status === 404) return null;
+    // 404: no such command. 410: the route is gone (a command is an asked
+    // turn of the shell agent now). Either way there is nothing to read.
+    if (res.status === 404 || res.status === 410) return null;
     if (!res.ok) throw new Error(await apiError(res));
     return res.json();
   }

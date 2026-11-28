@@ -277,3 +277,41 @@ describe('Waiting on: everything a session waits for, above the message box', ()
     expect(askedType({ harness: 'codex' })).toBe('agent');
   });
 });
+
+describe('a service that no longer serves /api/v0/commands/{id} (410)', () => {
+  it('the command is forgotten: nothing shows, and it is not read again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(new URL(url).pathname);
+        return new Response(JSON.stringify({ error: 'gone' }), { status: 410 });
+      })
+    );
+    const src = new TurnsClient('http://svc', 't');
+    expect(await src.getCommand('c_0')).toBeNull();
+    calls.length = 0;
+    let view: CommandsView | undefined;
+    const Probe = ({ ons }: { ons: ApiOn[] }) => {
+      view = useCommands(src, ons);
+      return null;
+    };
+    const ons: ApiOn[] = [{ id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' }];
+    const r = await render(<Probe ons={ons} />);
+    await flush();
+    expect(calls).toEqual(['/api/v0/commands/c_1']);
+    expect(view!.all).toEqual([]);
+    // A minute on, with its on still listed: no second read.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(calls).toEqual(['/api/v0/commands/c_1']);
+    // Another command's on arrives: only the new one is read, once.
+    await act(async () => r.root.render(<Probe ons={[...ons, { id: 'on_2', event: 'turn.completed', turn: 'c_2', session: 's1' }]} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(calls).toEqual(['/api/v0/commands/c_1', '/api/v0/commands/c_2']);
+  });
+});

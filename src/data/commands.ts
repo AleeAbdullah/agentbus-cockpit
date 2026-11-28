@@ -42,16 +42,9 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   const can = !!src?.getCommand;
   const [byId, setById] = useState<ReadonlyMap<string, ApiCommand>>(new Map());
   const known = useRef<Set<string>>(new Set());
+  const gone = useRef<Set<string>>(new Set());
   const [kick, setKick] = useState(0);
   const ids = commandIds(ons).join(',');
-  useEffect(() => {
-    let added = false;
-    for (const id of ids.split(',')) if (id && !known.current.has(id)) {
-      known.current.add(id);
-      added = true;
-    }
-    if (added) setKick((k) => k + 1);
-  }, [ids]);
   const latest = useRef(byId);
   latest.current = byId;
   useEffect(() => {
@@ -71,8 +64,10 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
         const next = new Map(cur);
         for (const [id, c] of got) {
           if (c === null) {
-            // No such command: forget it.
+            // No such command (404), or the route is gone (410): forget it,
+            // for good.
             known.current.delete(id);
+            gone.current.add(id);
             next.delete(id);
           } else if (c) next.set(id, c);
         }
@@ -87,6 +82,17 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
       if (timer) clearTimeout(timer);
     };
   }, [src, can, kick]);
+  // New command ids join the known ones and start a read. This runs after the
+  // reading effect above, so a new id is read once, not twice. An id the
+  // service said it does not have (gone) is never taken up again.
+  useEffect(() => {
+    let added = false;
+    for (const id of ids.split(',')) if (id && !known.current.has(id) && !gone.current.has(id)) {
+      known.current.add(id);
+      added = true;
+    }
+    if (added) setKick((k) => k + 1);
+  }, [ids]);
   const stop = useCallback(
     async (id: string) => {
       const r = await src!.stopCommand!(id);
