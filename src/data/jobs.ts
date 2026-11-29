@@ -101,7 +101,7 @@ export interface QueueSource {
   // or no longer serves the route (410).
   getCommand?(id: string): Promise<ApiCommand | null>;
   // POST /api/v0/commands/{id}/stop: stopping (202), or not-running when it
-  // had ended (409).
+  // had ended (409) or the service no longer serves the route (410).
   stopCommand?(id: string): Promise<'stopping' | 'not-running'>;
 }
 
@@ -188,7 +188,9 @@ export class TurnsClient implements QueueSource {
       method: 'POST',
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
-    if (res.status === 409) return 'not-running';
+    // 409: it had ended. 410: the route is gone (a command is an asked turn
+    // of the shell agent now), so there is nothing left to stop here.
+    if (res.status === 409 || res.status === 410) return 'not-running';
     if (!res.ok) throw new Error(await apiError(res));
     return 'stopping';
   }

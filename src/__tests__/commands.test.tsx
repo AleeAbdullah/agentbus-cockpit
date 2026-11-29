@@ -315,3 +315,60 @@ describe('a service that no longer serves /api/v0/commands/{id} (410)', () => {
     expect(calls).toEqual(['/api/v0/commands/c_1', '/api/v0/commands/c_2']);
   });
 });
+
+describe('Stop on a command the service answers 410 for', () => {
+  // The service served the command once, then the route went away.
+  const service = () => {
+    let gone = false;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+        return gone ? new Response(JSON.stringify({ error: 'gone' }), { status: 410 }) : new Response(JSON.stringify(cmd('c_1')), { status: 200 });
+      })
+    );
+    return { calls, go: () => (gone = true) };
+  };
+
+  it('reads as a Stop that came too late: "It had already ended."', async () => {
+    const svc = service();
+    svc.go();
+    const src = new TurnsClient('http://svc', 't');
+    expect(await src.stopCommand('c_1')).toBe('not-running');
+    const r = await render(<CommandLine c={cmd('c_1')} onStop={(id) => src.stopCommand(id)} />);
+    await click(r.container.querySelector('.cmd-stop'));
+    await flush();
+    expect(r.container.textContent).toContain(COMMAND_ENDED);
+    expect(r.container.textContent).not.toContain('gone');
+  });
+
+  it('a row already showing for it is dropped on the next read, and it is not read again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const svc = service();
+    const src = new TurnsClient('http://svc', 't');
+    let view: CommandsView | undefined;
+    const session = { id: 's1', title: 'S', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
+    const Probe = () => {
+      view = useCommands(src, [{ id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' }]);
+      return <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agentCommands={view?.ofSession('s1')} onStopCommand={view?.stop} />;
+    };
+    const r = await render(<Probe />);
+    await flush();
+    const row = () => r.container.querySelector('.waiting-on [data-command="c_1"]');
+    expect(row()).not.toBeNull();
+    // The route goes; Stop is answered 410, and the read that follows drops the row.
+    svc.go();
+    await click(row()!.querySelector('.wait-stop'));
+    await flush();
+    expect(svc.calls.slice(-2)).toEqual(['POST /api/v0/commands/c_1/stop', 'GET /api/v0/commands/c_1']);
+    expect(row()).toBeNull();
+    expect(r.container.querySelector('[data-command="c_1"]')).toBeNull();
+    expect(view!.all).toEqual([]);
+    const n = svc.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(svc.calls.length).toBe(n);
+  });
+});
