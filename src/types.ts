@@ -201,6 +201,18 @@ export interface TurnList {
   turns: Turn[];
 }
 
+// How a session's turns run, its workspace's mode. direct: in the person's
+// folder as it is, no wall and no permission rules. copy: in a copy of the
+// folder behind the Copy wall, no permission rules; changes are applied on
+// request. sandbox: as copy, in the Sandbox wall, under the permission rules.
+export type WorkspaceMode = 'direct' | 'copy' | 'sandbox';
+
+// A session's mode: its own field, else from sandbox (a service from before
+// modes: true is a copy, false is direct).
+export function modeOf(s: { mode?: WorkspaceMode; sandbox?: boolean }): WorkspaceMode {
+  return s.mode ?? (s.sandbox === false ? 'direct' : s.sandbox ? 'copy' : 'direct');
+}
+
 export interface SessionSummary {
   id: string;
   // The agent (harness) of the session's latest turn, and of its first:
@@ -222,6 +234,9 @@ export interface SessionSummary {
   // wall (a sandbox) whose changes are applied on request, false when it runs
   // in the folder as it is.
   sandbox?: boolean;
+  // The workspace's mode (see WorkspaceMode). Absent on a service from before
+  // modes: sandbox true is then a copy.
+  mode?: WorkspaceMode;
   title: string;
   started: string;
   last: string;
@@ -377,10 +392,9 @@ export interface RunRequest {
   // Discard and Update cover them together. Copy only.
   folders?: WorkspaceFolderReq[];
   machine?: string;
-  // True (the default) for a sandbox: a copy of the folder behind a wall whose
-  // changes are applied on request. False: the agent works in the folder as it
-  // is. The workspace's one mode, set when it is created.
-  sandbox?: boolean;
+  // The workspace's one mode, set when it is created (POST /api/v0/workspaces
+  // takes it as mode): direct, copy (the default) or sandbox.
+  mode?: WorkspaceMode;
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
@@ -418,6 +432,8 @@ export interface LastAction {
 export interface WorkspaceRow {
   workspace: string;
   sandbox: boolean;
+  // Absent on a service from before modes: sandbox true is then a copy.
+  mode?: WorkspaceMode;
   created: string;
   machine?: string;
   folder?: string;

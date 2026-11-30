@@ -23,12 +23,12 @@ import { Loading, Notice } from "./Notice";
 import { KEPT, LOADING, PRODUCT } from "../words";
 
 // The Settings page (/settings): AgentBus's settings, one global set for every machine.
-// Every setting of the policy is a plain control, in groups (Permissions, Config, Limits); then the instructions every turn gets, the subscriptions, and the whole policy as JSON (Advanced). Each
+// Every setting of the policy is a plain control, in groups (Sandbox, Config, Limits); then the instructions every turn gets, the subscriptions, and the whole policy as JSON (Advanced). Each
 // part saves on its own, with the version it read; a change made elsewhere in between is refused, and the page
 // reads everything again.
 //
 // The sandbox and network settings were retired (every conversation works in a
-// copy now; a session's mode is Direct, Copy or Locked), so there is no
+// copy now; a session's mode is Direct, Copy or Sandbox), so there is no
 // Isolation group. The isolation backend key stays in Advanced.
 //
 // A save sends only the keys the person changed (PATCH), never a full copy with the defaults filled in: a copy
@@ -100,6 +100,8 @@ interface Group {
   id: GroupId;
   name: string;
   sub: string;
+  // One plain line above the controls, where the group needs it.
+  lead?: string;
   controls: Control[];
   side: string[];
 }
@@ -107,8 +109,9 @@ interface Group {
 const GROUPS: Group[] = [
   {
     id: "permissions",
-    name: "Permissions",
-    sub: "What agents may do through AgentBus",
+    name: "Sandbox",
+    sub: "What agents may do in Sandbox sessions",
+    lead: "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
     controls: [
       { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" },
         line: "An agent may apply a turn's changes to your folder. You always may." },
@@ -630,6 +633,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
           {ready && (
             <>
               {note(group.id)}
+              {group.lead && <p className="pg-note pg-lead">{group.lead}</p>}
               <fieldset className="pg-edit pg-ctls" disabled={!!busy}>
                 {group.controls.map((c) => control(c, errors[c.key]))}
               </fieldset>

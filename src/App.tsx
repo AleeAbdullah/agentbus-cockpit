@@ -1095,11 +1095,18 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // folders, each session's machine from its workspace. Read when the dialog
   // opens; a workspace with no machine is on the service's own machine.
   const [wsMachines, setWsMachines] = useState<Map<string, string | undefined> | null>(null);
+  const [folderPaths, setFolderPaths] = useState<ReadonlyMap<string, string> | undefined>(undefined);
   useEffect(() => {
     if (!newSession || !workspacesApi) return;
     let live = true;
     workspacesApi.list().then(
-      (rows) => live && rows && setWsMachines(new Map(rows.map((w) => [w.workspace, w.machine]))),
+      (rows) => {
+        if (!live || !rows) return;
+        setWsMachines(new Map(rows.map((w) => [w.workspace, w.machine])));
+        // A listed folder carries only the last part of its path: the whole
+        // is on the workspaces that run in it.
+        setFolderPaths(new Map(rows.flatMap((w) => (w.folder_ref && w.folder ? [[w.folder_ref, w.folder] as [string, string]] : []))));
+      },
       () => {}
     );
     return () => {
@@ -2003,6 +2010,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       {newSession && canStart && (
         <NewSessionDialog
           recentFolders={recentFoldersOf}
+          folderPaths={folderPaths}
           loadAgents={loadSaved}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}

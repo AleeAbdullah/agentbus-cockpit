@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { WorkspaceMode } from '../types';
 
 // The last few folders a session was started in, kept in localStorage so they
 // survive the tab: one list per machine (its id, a runner's connector), and
@@ -28,25 +29,29 @@ export function rememberFolder(folder: string, machine?: string): void {
   }
 }
 
-// Whether the last new session ran in a sandbox, remembered per viewer so the
-// dialog offers the same choice next time. A copy behind a wall (true, the
-// default) or the folder as it is (false). Stored as '1' or '0'; anything else,
-// or storage blocked, reads as a sandbox.
-const SANDBOX_KEY = 'agentbus.sandbox';
+// The mode of the last new session (direct, copy or sandbox), remembered per
+// viewer so the dialog offers the same choice next time. Anything else, or
+// storage blocked, reads as copy. A choice kept before Sandbox existed
+// ('agentbus.sandbox': '0' for the folder as it is, '1' for a copy) still reads.
+const MODE_KEY = 'agentbus.mode';
+const OLD_SANDBOX_KEY = 'agentbus.sandbox';
 
-export function lastSandbox(): boolean {
+export function lastMode(): WorkspaceMode {
   try {
-    return localStorage.getItem(SANDBOX_KEY) !== '0';
+    const m = localStorage.getItem(MODE_KEY);
+    if (m === 'direct' || m === 'copy' || m === 'sandbox') return m;
+    return localStorage.getItem(OLD_SANDBOX_KEY) === '0' ? 'direct' : 'copy';
   } catch {
-    return true;
+    return 'copy';
   }
 }
 
-export function rememberSandbox(sandbox: boolean): void {
+export function rememberMode(mode: WorkspaceMode): void {
   try {
-    localStorage.setItem(SANDBOX_KEY, sandbox ? '1' : '0');
+    localStorage.setItem(MODE_KEY, mode);
+    localStorage.removeItem(OLD_SANDBOX_KEY);
   } catch {
-    // Storage blocked: a sandbox is offered next time.
+    // Storage blocked: a copy is offered next time.
   }
 }
 
@@ -126,7 +131,7 @@ export function recentFromSessions(
   const seen = new Set<string>();
   const newest = [...sessions].sort((a, b) => b.started.localeCompare(a.started));
   for (const s of newest) {
-    if (!s.folder) continue;
+    if (!s.folder || isAgentBusCopy(s.folder)) continue;
     if (machine !== undefined && (!s.workspace || machineOf?.(s.workspace) !== machine)) continue;
     const c = clean(s.folder);
     if (seen.has(c)) continue;
@@ -157,4 +162,16 @@ export function shortPaths(paths: string[]): Map<string, string> {
   }
   // Every part needed: the path as it is.
   return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join('/') : p]));
+}
+
+// AgentBus's own copies of a folder: a path with a segment starting ws_ under
+// a folder of AgentBus's own (its data or copies folder: a segment starting
+// agentbus or .agentbus, as .../agentbus/sessions/ws_... or
+// .../agentbus-copies/ws_...). Never offered as a folder to start in.
+export function isAgentBusCopy(path: string): boolean {
+  const parts = path.split('/').filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    if (parts[i].startsWith('ws_') && parts.slice(0, i).some((p) => /^\.?agentbus/i.test(p))) return true;
+  }
+  return false;
 }

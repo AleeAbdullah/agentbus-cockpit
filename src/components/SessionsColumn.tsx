@@ -3,7 +3,7 @@ import { Button, FoldButton } from './Controls';
 import { SESSION, Sessions, SESSIONS } from '../words';
 import { liveStatus, LiveTurns } from '../data/liveStatus';
 import { sessionAgents } from '../data/turns';
-import { SavedAgent, SessionSummary } from '../types';
+import { modeOf, SavedAgent, SessionSummary } from '../types';
 import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
@@ -143,7 +143,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           const statusIcons = (
             <SessionStatus
               running={!!s.open || !!active?.has(s.id)}
-              sandbox={!!s.sandbox}
+              mode={modeOf(s)}
               lock={s.archived ? 'Archived' : null}
             />
           );

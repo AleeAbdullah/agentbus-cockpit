@@ -712,8 +712,9 @@ export class LiveDataSource implements DataSource {
     else if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
     else if (req.folder) wsBody.folder = req.folder;
     if (req.machine) wsBody.machine = req.machine;
-    // Sent explicitly, both ways, so the record carries the person's choice.
-    wsBody.sandbox = req.sandbox !== false;
+    // The mode is sent explicitly, so the record carries the person's choice:
+    // direct, copy or sandbox (the older sandbox true/false is not sent).
+    wsBody.mode = req.mode ?? 'copy';
     if (key) wsBody.idempotency_key = key;
     const ws = await this.send<{ workspace: string }>('POST', '/api/v0/workspaces', wsBody);
     return ws.workspace;

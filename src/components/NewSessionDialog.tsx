@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderInfo, lastMachine, lastSandbox, recentFolders, rememberSandbox, shortPaths } from '../data/folders';
-import { Harness, RunRequest, RunnerInfo, SavedAgent } from '../types';
+import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
+import { Harness, RunRequest, RunnerInfo, SavedAgent, WorkspaceMode } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, Seg, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
@@ -29,11 +29,23 @@ interface NewSessionDialogProps {
   // The folders the service lists (GET /api/v0/folders), by reference, each
   // with its machine.
   folders?: FolderInfo[];
+  // The path of each listed folder, by reference. The list carries only the
+  // last part of a path; the workspaces (and sessions) know the whole, so two
+  // folders called the same can be told apart, and AgentBus's own copies left
+  // out. A folder with no known path shows by its name.
+  folderPaths?: ReadonlyMap<string, string>;
   // The machines, one runner each (GET /api/v0/runners). A session runs on
   // the machine picked, in a folder on it. Empty or absent: a service that
   // names no machine, where the folder is a path on the one AgentBus runs on.
   machines?: RunnerInfo[];
 }
+
+// What each mode does, under the choice.
+const MODE_NOTE: Record<WorkspaceMode, string> = {
+  direct: 'Works in your folder as it is — no copy to apply.',
+  copy: 'Works in a copy. Your folder changes only when you apply.',
+  sandbox: 'Works in a copy, under your permission rules (Settings, Sandbox). Your folder changes only when you apply.',
+};
 
 // A refused typed folder, in plain words. The service's own text is written
 // for programs (it names fields and endpoints), so the dialog says what the
@@ -50,6 +62,16 @@ export function folderRefusal(message: string): string | null {
 // The folder a new session starts in: a listed folder by its reference, or
 // a path typed for the machine picked.
 type Where = { ref: string; machine?: string } | { path: string };
+
+// One folder offered under the field: how it is sent (where), its last part,
+// and its whole path when that is known.
+interface FolderPick {
+  key: string;
+  where: Where;
+  name: string;
+  path?: string;
+  ref?: string;
+}
 
 // cleanPath is a typed path as the service cleans it: no repeated, trailing or
 // "." parts, and ".." taken back. Two paths that clean the same are one folder.
@@ -73,6 +95,7 @@ const MAX_FOLDERS = 8;
 // and nothing reaches the folder until a turn's changes are applied.
 export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   recentFolders: fromRecord,
+  folderPaths,
   loadAgents,
   loadHarnesses,
   onStart,
@@ -131,7 +154,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     // folders is derived from allFolders and machine each render.
   }, [folderKey]);
   const setRow = (i: number, w: Where | null) => setWheres((ws) => ws.map((x, j) => (j === i ? w : x)));
-  const pick = (w: Where) => setRow(Math.min(active, wheres.length - 1), w);
+  const pick = (w: Where) => {
+    setTypedRow(null);
+    setRow(Math.min(active, wheres.length - 1), w);
+  };
   // Adding or removing a row takes the button that did it away (remove goes
   // with its row; + Add folder at the last row), so focus moves to a row's
   // field, never to the page behind the dialog.
@@ -167,24 +193,56 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // A row shows its folder as the picks show it: a listed folder by its name,
   // a path as typed. One row or several, the same way.
   const rowText = (w: Where | null) => (!w ? '' : 'path' in w ? w.path : (folders.find((f) => f.ref === w.ref)?.name ?? w.ref));
-  // The picks show each folder once: a recent path twice in two spellings is
-  // one, and a recent path whose last part names a listed folder is that
-  // folder, shown by its name. The path stays on its machine, so the name is
-  // all the list has to match on.
-  const listedNames = new Set(folders.map((f) => f.name));
-  const recentPicks = recent.filter((f, i) => {
-    const c = cleanPath(f);
-    if (listedNames.has(c.split('/').pop() ?? '')) return false;
-    return recent.findIndex((g) => cleanPath(g) === c) === i;
+  // The picks. Each folder shows once: a recent path twice in two spellings is
+  // one, and a recent path that is a listed folder is that folder (its
+  // reference is sent). AgentBus's own copies are never offered.
+  //   - The recent folders lead, newest first (up to RECENT_KEEP). With no
+  //     recent folder yet, the newest listed ones do.
+  //   - Every other listed folder is under one "All folders" fold.
+  //   - While a path is being typed, every folder that matches it shows instead.
+  const pathOf = (f: FolderInfo) => folderPaths?.get(f.ref);
+  const listed = folders.filter((f) => {
+    const p = pathOf(f);
+    return !p || !isAgentBusCopy(p);
   });
-  // Each shown short: its last part, or enough of the path to tell two apart.
-  const recentLabel = shortPaths(recentPicks);
+  // A recent path is the listed folder with that path; where no path is known
+  // for a listed folder, its name (the last part) is all there is to match on.
+  const listedFor = (path: string): FolderInfo | undefined => {
+    const c = cleanPath(path);
+    const last = c.split('/').pop() ?? '';
+    return listed.find((f) => pathOf(f) !== undefined && cleanPath(pathOf(f)!) === c) ?? listed.find((f) => pathOf(f) === undefined && f.name === last);
+  };
+  const listedPick = (f: FolderInfo): FolderPick => ({ key: `ref:${f.ref}`, where: { ref: f.ref, machine: f.machine }, name: f.name || f.ref, path: pathOf(f), ref: f.ref });
+  const recentEntries: FolderPick[] = [];
+  const seenPicks = new Set<string>();
+  for (const p of recent.filter((x) => !isAgentBusCopy(x))) {
+    const f = listedFor(p);
+    const e: FolderPick = f ? listedPick(f) : { key: `path:${cleanPath(p)}`, where: { path: p }, name: cleanPath(p).split('/').pop() || p, path: p };
+    if (!seenPicks.has(e.key)) {
+      seenPicks.add(e.key);
+      recentEntries.push(e);
+    }
+  }
+  const restEntries = listed.filter((f) => !seenPicks.has(`ref:${f.ref}`)).map(listedPick);
+  const leadPicks = recentEntries.length > 0 ? recentEntries : restEntries.slice(0, RECENT_KEEP);
+  const foldedPicks = recentEntries.length > 0 ? restEntries : restEntries.slice(RECENT_KEEP);
+  // Each shown by its last part, or enough of its path to tell it from
+  // another with the same last part. Worked out over every folder, so a label
+  // does not change when the fold opens. A listed folder whose path is not
+  // known and whose name another has too gets the end of its reference.
+  const everyPick = [...recentEntries, ...restEntries];
+  const shortOf = shortPaths([...new Set(everyPick.flatMap((e) => (e.path ? [e.path] : [])))]);
+  const pickLabel = (e: FolderPick) =>
+    e.path ? (shortOf.get(e.path) ?? e.name) : everyPick.filter((x) => x.name === e.name).length > 1 && e.ref ? `${e.name} · ${e.ref.slice(-4)}` : e.name;
+  // The row being typed in, and what it holds. Picking a folder is not typing.
+  const [typedRow, setTypedRow] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [name, setName] = useState('');
-  // The session's mode, remembered per viewer. On (the default): a sandbox,
-  // run in a copy of the folder whose changes you apply. Off: the agent works
-  // in the folder as it is.
-  const [sandbox, setSandbox] = useState(lastSandbox);
+  // The session's mode, remembered per viewer: direct (the agent works in the
+  // folder as it is), copy (the default: a copy behind a wall, whose changes
+  // you apply) or sandbox (a copy under the permission rules).
+  const [mode, setMode] = useState<WorkspaceMode>(lastMode);
   const [starting, setStarting] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
@@ -226,6 +284,25 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const machineOk = !byMachine || (!!picked && picked.online);
   const ready = agent !== '' && hasWhere && rowsOk && machineOk && !starting;
 
+  // A path being typed in a row (not one picked): the picks narrow to the
+  // folders whose name or path holds what is typed. When none does, the
+  // recent folders and the fold show as before.
+  const typing = (i: number, w: Where | null) => typedRow === i && !!w && 'path' in w && w.path.trim() !== '';
+  const matches = (e: FolderPick, text: string) => `${e.name} ${e.path ?? ''}`.toLowerCase().includes(text.trim().toLowerCase());
+  // One folder under the field: its short label, its whole path (or reference)
+  // on hover.
+  const pickButton = (e: FolderPick, w: Where | null) => (
+    <button
+      type="button"
+      key={e.key}
+      className={`pick${keyOf(w) === e.key ? ' on' : ''}`}
+      title={e.path ?? e.ref ?? e.name}
+      onClick={() => pick(e.where)}
+    >
+      <code>{pickLabel(e)}</code>
+    </button>
+  );
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ready) {
@@ -244,8 +321,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         : 'ref' in one
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
-      rememberSandbox(sandbox);
-      await onStart({ agent, ...at, sandbox, prompt: prompt.trim() === '' ? '' : prompt }, name.trim() || undefined);
+      rememberMode(mode);
+      await onStart({ agent, ...at, mode, prompt: prompt.trim() === '' ? '' : prompt }, name.trim() || undefined);
     } catch (err) {
       const msg = (err as Error).message;
       setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
@@ -327,8 +404,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     className={bad ? 'invalid' : undefined}
                     value={rowText(w)}
                     onFocus={() => setActive(i)}
-                    onChange={(e) => setRow(i, { path: e.target.value })}
-                    placeholder={folders.length > 0 || recentPicks.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
+                    onChange={(e) => {
+                      setTypedRow(i);
+                      setRow(i, { path: e.target.value });
+                    }}
+                    placeholder={leadPicks.length + foldedPicks.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -349,30 +429,21 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     This folder is already in the list.
                   </Notice>
                 )}
-                {atRow && (folders.length > 0 || recentPicks.length > 0) && (
+                {atRow && leadPicks.length + foldedPicks.length > 0 && (
                   <div className="nd-recent">
-                    {folders.map((f) => (
-                      <button
-                        type="button"
-                        key={f.ref}
-                        className={`pick${w && 'ref' in w && w.ref === f.ref ? ' on' : ''}`}
-                        title={f.ref}
-                        onClick={() => pick({ ref: f.ref, machine: f.machine })}
-                      >
-                        <code>{f.name || f.ref}</code>
-                      </button>
-                    ))}
-                    {recentPicks.map((f) => (
-                      <button
-                        type="button"
-                        key={f}
-                        className={`pick${w && 'path' in w && w.path === f ? ' on' : ''}`}
-                        title={f}
-                        onClick={() => pick({ path: f })}
-                      >
-                        <code>{recentLabel.get(f) ?? f}</code>
-                      </button>
-                    ))}
+                    {typing(i, w) && everyPick.some((e) => matches(e, (w as { path: string }).path))
+                      ? everyPick.filter((e) => matches(e, (w as { path: string }).path)).map((e) => pickButton(e, w))
+                      : (
+                        <>
+                          {leadPicks.map((e) => pickButton(e, w))}
+                          {foldedPicks.length > 0 && (
+                            <button type="button" className="nd-all" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+                              All folders ({foldedPicks.length}) {showAll ? '▾' : '▸'}
+                            </button>
+                          )}
+                          {showAll && foldedPicks.map((e) => pickButton(e, w))}
+                        </>
+                      )}
                   </div>
                 )}
               </React.Fragment>
@@ -389,7 +460,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             {several ? 'Pick a folder for each row, or remove it.' : 'Pick a folder to start.'}
           </Notice>
         )}
-        {sandbox && wheres.length < MAX_FOLDERS && (
+        {mode !== 'direct' && wheres.length < MAX_FOLDERS && (
           <div className="nd-add">
             <Button kind="quiet" small className="nd-add-folder" onClick={addFolder}>
               <PlusIcon />
@@ -406,7 +477,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           <Seg
             label="Where the session runs"
             dataKey="mode"
-            value={sandbox ? 'copy' : 'direct'}
+            value={mode}
             options={[
               {
                 value: 'direct',
@@ -415,20 +486,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                 title: several ? 'Direct works in one folder' : undefined,
               },
               { value: 'copy', label: 'Copy' },
-              {
-                value: 'locked',
-                label: 'Locked',
-                disabled: true,
-                title: 'Coming later: also hides your secrets and holds anything going out',
-              },
+              { value: 'sandbox', label: 'Sandbox', title: 'A copy that also runs under your permission rules' },
             ]}
-            onChange={(v) => setSandbox(v === 'copy')}
+            onChange={(v) => setMode(v as WorkspaceMode)}
           />
-          <div className="nd-note">
-            {sandbox
-              ? 'Works in a copy. Your folder changes only when you apply.'
-              : 'Works in your folder as it is — no copy to apply.'}
-          </div>
+          <div className="nd-note">{MODE_NOTE[mode]}</div>
         </label>
         <label>
           <span>Name (optional)</span>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { WorkspaceMode } from '../types';
 import { Check, ChevronDown, ChevronRight, Copy, FileDiff, Lock, Plus, ShieldCheck, X } from 'lucide-react';
 
 // The cockpit's icons, from Lucide (thin-stroke, ISC), re-exported under the
@@ -41,21 +42,28 @@ export const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
+// What a copy session's shield says on hover.
+export const MODE_TIP: Record<'copy' | 'sandbox', string> = {
+  copy: 'Copy: runs in a copy of the folder; apply its changes when ready',
+  sandbox: 'Sandbox: runs in a copy of the folder, under your permission rules; apply its changes when ready',
+};
+
 // One slot for a session's status marks, right after its name, the same in the
 // list card and the conversation header: the running dot (as today), a shield
-// for a sandbox session (a copy of the folder), and a lock when it is archived
-// or closed. Each has its own tooltip. Colour and size are the muted tokens.
-export const SessionStatus: React.FC<{ running?: boolean; sandbox?: boolean; lock?: string | null }> = ({
+// for a session that runs in a copy of the folder (Copy or Sandbox, each named
+// as it is; Direct has none), and a lock when it is archived or closed. Each
+// has its own tooltip. Colour and size are the muted tokens.
+export const SessionStatus: React.FC<{ running?: boolean; mode?: WorkspaceMode; lock?: string | null }> = ({
   running,
-  sandbox,
+  mode,
   lock,
 }) => {
-  if (!running && !sandbox && !lock) return null;
+  if (!running && (!mode || mode === 'direct') && !lock) return null;
   return (
     <span className="s-icons">
       {running ? <i className="live" title="Running" aria-label="Running" /> : null}
-      {sandbox ? (
-        <span className="s-ic s-sandbox" title="Sandbox: runs in a copy of the folder; apply its changes when ready" aria-label="Sandbox">
+      {mode && mode !== 'direct' ? (
+        <span className="s-ic s-sandbox" title={MODE_TIP[mode]} aria-label={mode === 'sandbox' ? 'Sandbox' : 'Copy'}>
           <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />
         </span>
       ) : null}

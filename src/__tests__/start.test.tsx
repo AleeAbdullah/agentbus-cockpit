@@ -3,9 +3,10 @@
 // client API (GET /agents, POST /turns, with session for a next turn).
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../App';
+import { App, TURN_END_POLL_MS } from '../App';
 import { TOO_LATE } from '../components/ConvoColumn';
 import { checkConnection } from '../data/connection';
+import { isAgentBusCopy } from '../data/folders';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
@@ -192,8 +193,8 @@ function fakeService(opts: {
     if (p === '/api/v0/workspaces' && method === 'GET' && opts.workspaceList) return json({ workspaces: opts.workspaceList });
     if (p === '/api/v0/workspaces' && method === 'POST') {
       if (opts.workspaces) return opts.workspaces(body);
-      const b = body as { folder?: string; folder_ref?: string; machine?: string; sandbox?: boolean };
-      return json({ workspace: 'ws_new1', folder: b.folder, folder_ref: b.folder_ref, machine: b.machine, sandbox: b.sandbox !== false }, 201);
+      const b = body as { folder?: string; folder_ref?: string; machine?: string; mode?: string };
+      return json({ workspace: 'ws_new1', folder: b.folder, folder_ref: b.folder_ref, machine: b.machine, mode: b.mode ?? 'copy', sandbox: b.mode !== 'direct' }, 201);
     }
     if (p === '/api/v0/sessions' && method === 'POST') {
       const b = body as { workspace?: string; title?: string };
@@ -365,16 +366,16 @@ describe('New session', () => {
     // The three calls, in order: the folder and mode on the workspace, the
     // workspace on the session, the message on the turn. The turn carries no
     // folder or mode.
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1' });
     const run = svc.reqs.find((q) => q.path === '/api/v0/turns' && q.method === 'POST');
     expect(run?.method).toBe('POST');
     expect(run?.body).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
     expect(r.container.querySelector('.new-dialog')).toBeNull();
     expect(JSON.parse(localStorage.getItem('agentbus.folders') ?? '[]')).toEqual(['/Users/ana/x']);
-    // Recent folders and the remembered Sandbox choice: nothing else is kept.
-    expect(Object.keys(localStorage).sort()).toEqual(['agentbus.folders', 'agentbus.sandbox']);
-    expect(localStorage.getItem('agentbus.sandbox')).toBe('1');
+    // Recent folders and the remembered mode: nothing else is kept.
+    expect(Object.keys(localStorage).sort()).toEqual(['agentbus.folders', 'agentbus.mode']);
+    expect(localStorage.getItem('agentbus.mode')).toBe('copy');
 
     // The new session appears in the stream; the cockpit selects it.
     svc.state.sessions = [row('new1', { open: true, resumable: false, last: '2026-11-05T10:00:00Z' }), row('s1')];
@@ -429,9 +430,14 @@ describe('New session', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const picks = Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
-    expect(picks.map((b) => b.textContent)).toEqual(['app', 'site', 'old']);
-    expect(picks[2].getAttribute('title')).toBe('/Users/ana/old');
+    const lead = () => Array.from(dialog.querySelectorAll('.nd-recent button:not(.nd-all)')) as HTMLButtonElement[];
+    // The recent folder leads; every other listed folder is under one fold.
+    expect(lead().map((b) => b.textContent)).toEqual(['old']);
+    expect(lead()[0].getAttribute('title')).toBe('/Users/ana/old');
+    expect(dialog.querySelector('.nd-all')!.textContent).toContain('All folders (2)');
+    await click(dialog.querySelector('.nd-all'));
+    const picks = lead();
+    expect(picks.map((b) => b.textContent)).toEqual(['old', 'app', 'site']);
     // Nothing is picked until the person picks. Start with no folder says
     // which field is missing, and starts nothing.
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
@@ -440,13 +446,13 @@ describe('New session', () => {
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(dialog.querySelector('.nd-missing')?.textContent).toBe('Pick a folder to start.');
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
-    await click(picks[1]);
-    expect(picks[1].classList.contains('on')).toBe(true);
+    await click(picks[2]);
+    expect(lead()[2].classList.contains('on')).toBe(true);
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
     await submitForm(dialog);
     // A listed folder goes by its reference and machine, on the workspace.
-    expect(workspaceBody(svc)).toEqual({ folder_ref: 'fld_00000000000000b2', machine: 'con_2', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder_ref: 'fld_00000000000000b2', machine: 'con_2', mode: 'copy' });
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
     expect(r.container.querySelector('.new-dialog')).toBeNull();
     // A folder by reference is not a path to remember.
@@ -465,7 +471,7 @@ describe('New session', () => {
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
     await submitForm(dialog);
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x' });
     r.unmount();
   });
@@ -517,7 +523,7 @@ describe('New session', () => {
 describe('The mode selector', () => {
   const mode = (dialog: Element, v: string) => dialog.querySelector(`[data-mode="${v}"]`) as HTMLButtonElement;
 
-  it('defaults to Copy, so the workspace is created as a sandbox', async () => {
+  it('offers Direct, Copy and Sandbox, defaults to Copy, and creates the workspace in the mode', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
@@ -525,13 +531,15 @@ describe('The mode selector', () => {
     const dialog = r.container.querySelector('.new-dialog')!;
     expect(mode(dialog, 'copy').getAttribute('aria-checked')).toBe('true');
     expect(mode(dialog, 'direct').getAttribute('aria-checked')).toBe('false');
-    // Locked is shown but cannot be picked yet.
-    expect(mode(dialog, 'locked').disabled).toBe(true);
-    expect(mode(dialog, 'locked').getAttribute('title')).toContain('Coming later');
+    // Direct, Copy, Sandbox, in that order; all three can be picked. No Locked.
+    expect([...dialog.querySelectorAll('[data-mode]')].map((b) => b.textContent)).toEqual(['Direct', 'Copy', 'Sandbox']);
+    expect(mode(dialog, 'sandbox').disabled).toBe(false);
+    expect(dialog.querySelector('[data-mode="locked"]')).toBeNull();
+    expect(dialog.textContent).not.toContain('Locked');
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
     await submitForm(dialog);
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     r.unmount();
   });
 
@@ -546,32 +554,67 @@ describe('The mode selector', () => {
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
     await submitForm(dialog);
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: false });
-    expect(localStorage.getItem('agentbus.sandbox')).toBe('0');
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'direct' });
+    expect(localStorage.getItem('agentbus.mode')).toBe('direct');
     r.unmount();
   });
 
-  it('starts from the remembered choice', async () => {
-    localStorage.setItem('agentbus.sandbox', '0');
+  it('Sandbox sends mode sandbox, says what it is, remembers it, and still takes several folders', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
-    expect(mode(r.container.querySelector('.new-dialog')!, 'direct').getAttribute('aria-checked')).toBe('true');
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await click(mode(dialog, 'sandbox'));
+    expect(mode(dialog, 'sandbox').getAttribute('aria-checked')).toBe('true');
+    expect(dialog.querySelector('.nd-sandbox .nd-note')!.textContent).toContain('under your permission rules');
+    expect(dialog.querySelector('button.nd-add-folder')).not.toBeNull();
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
+    await submitForm(dialog);
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'sandbox' });
+    expect(workspaceBody(svc)).not.toHaveProperty('sandbox');
+    expect(localStorage.getItem('agentbus.mode')).toBe('sandbox');
     r.unmount();
+  });
+
+  it('starts from the remembered choice, and reads the choice kept before Sandbox existed', async () => {
+    for (const [key, value, picked] of [
+      ['agentbus.mode', 'direct', 'direct'],
+      ['agentbus.mode', 'sandbox', 'sandbox'],
+      ['agentbus.sandbox', '0', 'direct'],
+      ['agentbus.sandbox', '1', 'copy'],
+    ]) {
+      localStorage.clear();
+      localStorage.setItem(key, value);
+      const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+      const r = await mount(svc);
+      await click(r.container.querySelector('#sessions button.new-session'));
+      await settle();
+      expect(mode(r.container.querySelector('.new-dialog')!, picked).getAttribute('aria-checked')).toBe('true');
+      r.unmount();
+    }
   });
 });
 
-describe('The Sandbox mark', () => {
-  it('a sandbox session carries the Sandbox shield in its row; a direct one does not', async () => {
+describe('The mode mark', () => {
+  it('a Sandbox session carries the Sandbox shield, a Copy session the Copy shield, a Direct one none', async () => {
     const svc = fakeService({
-      sessions: [row('box', { sandbox: true }), row('plain', { sandbox: false, last: '2026-11-05T09:01:00Z' })],
-      events: { box: oneTurn('box', 'hi'), plain: oneTurn('plain', 'hi') },
+      sessions: [
+        row('box', { sandbox: true, mode: 'sandbox' }),
+        row('copy', { sandbox: true, mode: 'copy', last: '2026-11-05T09:02:00Z' }),
+        row('old', { sandbox: true, last: '2026-11-05T09:03:00Z' }),
+        row('plain', { sandbox: false, mode: 'direct', last: '2026-11-05T09:01:00Z' }),
+      ],
+      events: { box: oneTurn('box', 'hi'), copy: oneTurn('copy', 'hi'), old: oneTurn('old', 'hi'), plain: oneTurn('plain', 'hi') },
       agents: AGENTS,
     });
     const r = await mount(svc);
     const rowOf = (id: string) => Array.from(r.container.querySelectorAll('#sessions .sess')).find((b) => rowSession(b) === id)!;
-    expect(rowOf('box').querySelector('.s-sandbox[aria-label="Sandbox"]')).not.toBeNull();
+    expect(rowOf('box').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Sandbox');
+    expect(rowOf('copy').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Copy');
+    // A service from before modes names no mode: sandbox true is a copy.
+    expect(rowOf('old').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Copy');
     expect(rowOf('plain').querySelector('.s-sandbox')).toBeNull();
     r.unmount();
   });
@@ -909,7 +952,7 @@ describe('New session: name, no first message, folders', () => {
     // The workspace was made as the draft opened (the folder checked then), and
     // the folder is remembered. No session or turn yet.
     expect(r.container.querySelector('.new-dialog')).toBeNull();
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     expect(workspacePosts(svc)).toHaveLength(1);
     expect(sessionBody(svc)).toBeUndefined();
     expect(posts(svc)).toEqual([]);
@@ -1005,8 +1048,8 @@ describe('New session: name, no first message, folders', () => {
       runs: () => new Promise<Response>((resolve) => (releaseTurn = resolve)),
       workspaces: (body) => {
         if (badFolder) return json({ error: 'folder must be an absolute path to an existing directory, at most 4096 bytes' }, 400);
-        const b = body as { folder?: string; folder_ref?: string; machine?: string; sandbox?: boolean };
-        return json({ workspace: 'ws_new1', folder: b.folder, folder_ref: b.folder_ref, machine: b.machine, sandbox: b.sandbox !== false }, 201);
+        const b = body as { folder?: string; folder_ref?: string; machine?: string; mode?: string };
+        return json({ workspace: 'ws_new1', folder: b.folder, folder_ref: b.folder_ref, machine: b.machine, mode: b.mode ?? 'copy', sandbox: b.mode !== 'direct' }, 201);
       },
     });
     const { r, dialog } = await openDialog(svc);
@@ -2304,12 +2347,15 @@ describe('New session: the machine, then a folder on it', () => {
       ['con_b', 'box', true],
     ]);
     expect(selectIn(dialog, 'machine')!.value).toBe('con_a');
-    expect(picks(dialog)).toEqual(['app', 'web']);
+    // The machine's recent folder leads; its other listed folder is under the fold.
+    expect(picks(dialog)).toEqual(['web', 'All folders (1) ▸']);
+    await click(dialog.querySelector('.nd-all'));
+    expect(picks(dialog)).toEqual(['web', 'All folders (1) ▾', 'app']);
     // A folder picked on one machine is dropped when the machine changes.
-    await click(dialog.querySelector('.nd-recent button'));
+    await click(Array.from(dialog.querySelectorAll('.nd-recent button')).find((b) => b.textContent === 'app'));
     expect(dialog.querySelector('.nd-recent button.on')?.textContent).toBe('app');
     await choose(dialog, 'con_c');
-    expect(picks(dialog)).toEqual(['infra', 'ops']);
+    expect(picks(dialog)).toEqual(['ops', 'All folders (1) ▾', 'infra']);
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
     r.unmount();
@@ -2323,7 +2369,7 @@ describe('New session: the machine, then a folder on it', () => {
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
     await submitForm(dialog);
     // The folder and the machine go on the workspace; the turn names only the session.
-    expect(workspaceBody(svc)).toEqual({ folder: '/work/new', machine: 'con_c', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/work/new', machine: 'con_c', mode: 'copy' });
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x' });
     expect(JSON.parse(localStorage.getItem('agentbus.folders.con_c') ?? '[]')).toEqual(['/work/new']);
     expect(localStorage.getItem('agentbus.folders')).toBeNull();
@@ -2380,7 +2426,7 @@ describe('Several folders', () => {
       { ref: 'fld_00000000000000a1', name: 'framework', machine: 'con_1', runner: 'run_1' },
       { ref: 'fld_00000000000000b2', name: 'cockpit', machine: 'con_1', runner: 'run_1' },
     ];
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
@@ -2402,7 +2448,7 @@ describe('Several folders', () => {
     expect(workspaceBody(svc)).toEqual({
       folders: [{ folder_ref: 'fld_00000000000000a1' }, { folder_ref: 'fld_00000000000000b2' }],
       machine: 'con_1',
-      sandbox: true,
+      mode: 'copy',
     });
     r.unmount();
   });
@@ -2421,7 +2467,7 @@ describe('Several folders', () => {
     expect(mode(dialog, 'direct').disabled).toBe(false);
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
     await submitForm(dialog);
-    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', sandbox: true });
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     r.unmount();
   });
 
@@ -2430,7 +2476,7 @@ describe('Several folders', () => {
       { ref: 'fld_00000000000000a1', name: 'framework', machine: 'con_1', runner: 'run_1' },
       { ref: 'fld_00000000000000c3', name: 'other', machine: 'con_2', runner: 'run_2' },
     ];
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
@@ -2457,7 +2503,7 @@ describe('Several folders', () => {
 
   it('two typed paths that clean the same are one folder; a listed folder in a later row names the machine', async () => {
     const folders = [{ ref: 'fld_00000000000000c3', name: 'other', machine: 'con_2', runner: 'run_2' }];
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
@@ -2473,14 +2519,14 @@ describe('Several folders', () => {
     expect(workspaceBody(svc)).toEqual({
       folders: [{ folder: '/work/project' }, { folder_ref: 'fld_00000000000000c3' }],
       machine: 'con_2',
-      sandbox: true,
+      mode: 'copy',
     });
     r.unmount();
   });
 
   it('one Folders label; the picks sit under the focused row only and fill it', async () => {
     const folders = ['one', 'two', 'three'].map((n, i) => ({ ref: `fld_000000000000000${i + 1}`, name: n, machine: 'con_1', runner: 'run_1' }));
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
@@ -2573,6 +2619,12 @@ describe('what the cockpit asks the service for (performance, 2026-11-28)', () =
   // A 200-turn session opened after a restart (no text cached), then a running
   // turn whose stream makes the list be read again every 2 s for 60 s.
   it('a 200-turn session after a restart, then 60 s of a running turn', async () => {
+    // The clock is the test's, not the machine's. The end poll (every
+    // TURN_END_POLL_MS) reads the same URL as a turn's text, so with a real
+    // clock a slow run added one read per 2 s it took and the count wandered
+    // (31 to 38). Only the intervals are faked, so this poll ticks when the
+    // test advances them; the timeouts stay real for the test's own waits.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     // The browser tells the chat which turns are near the screen; here the
     // test does, as a scroll would.
     const observed: { cb: IntersectionObserverCallback; els: Element[] }[] = [];
@@ -2610,20 +2662,165 @@ describe('what the cockpit asks the service for (performance, 2026-11-28)', () =
     await settle();
     expect(bubbles().slice(0, 3)).toEqual(['message 1', 'message 2', 'message 3']);
     expect(texts()).toBe(CALLS.open.texts + 3);
-    const before = { lists: lists(), texts: texts() };
-    // 60 s of a running turn: one stream event every 2 s, each re-reading the list.
-    await svc.push(ev({ session: 's1', kind: 'turn.started', turn: 'T201-s1', exchange: 'x201', text: 'message 201' }));
-    for (let i = 0; i < 29; i++) {
-      await svc.push(ev({ session: 's1', kind: i % 2 ? 'model.responded' : 'model.requested', turn: 'T201-s1', exchange: 'x201', status: 200, text: 'ok' }));
+    const before = lists();
+    // The two kinds of read that share one URL, counted apart: a turn's text
+    // (the chat reading the running turn's growing reply) and the end poll
+    // (asking whether the running turn has ended).
+    const textReads = vi.spyOn(LiveDataSource.prototype, 'getTurnText');
+    const endPolls = vi.spyOn(LiveDataSource.prototype, 'queuedTurn');
+    try {
+      // 60 s of a running turn: one stream event every 2 s, each re-reading the
+      // list, and the end poll ticking once in each 2 s.
+      const tick = async () => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(TURN_END_POLL_MS);
+        });
+        await settle();
+      };
+      await svc.push(ev({ session: 's1', kind: 'turn.started', turn: 'T201-s1', exchange: 'x201', text: 'message 201' }));
+      await tick();
+      for (let i = 0; i < 29; i++) {
+        await svc.push(ev({ session: 's1', kind: i % 2 ? 'model.responded' : 'model.requested', turn: 'T201-s1', exchange: 'x201', status: 200, text: 'ok' }));
+        await tick();
+      }
       await settle();
+      expect({ lists: lists() - before, texts: textReads.mock.calls.length, endPolls: endPolls.mock.calls.length }).toEqual(CALLS.poll);
+      expect(r.container.querySelector('#convo')!.textContent).toContain('message 201');
+    } finally {
+      textReads.mockRestore();
+      endPolls.mockRestore();
     }
-    await settle();
-    expect({ lists: lists() - before.lists, texts: texts() - before.texts }).toEqual(CALLS.poll);
-    expect(r.container.querySelector('#convo')!.textContent).toContain('message 201');
     r.unmount();
   }, 30_000);
 });
 
 // What the counting test above measured. Before (0.6.7): opening read 2 list
 // pages and 200 texts; 60 s of a running turn read 90 list pages and 32 texts.
-const CALLS = { open: { lists: 2, texts: 20 }, poll: { lists: 30, texts: 32 } };
+// Now, for those 60 s: one list read and one text read of the running turn per
+// stream event (30 events), and one end-poll read per 2 s tick (30 ticks). The
+// 32 this once pinned was those 30 plus the end-poll ticks that a real clock
+// happened to fit into a run of that length; it is not a count of text reads.
+const CALLS = { open: { lists: 2, texts: 20 }, poll: { lists: 30, texts: 30, endPolls: 30 } };
+
+describe('The folder picker: recent folders first, the rest on demand', () => {
+  const R3A = 'fld_000000000000a3a3';
+  const R3B = 'fld_000000000000b3b3';
+  const COPY = 'fld_000000000000c0c0';
+  // 22 ordinary listed folders, two called r3 (told apart only by their
+  // paths, which the workspaces know), and one that is AgentBus's own copy.
+  const listed = [
+    ...Array.from({ length: 22 }, (_, i) => ({ ref: `fld_0000000000000${String(i).padStart(3, '0')}`, name: `proj${String(i + 1).padStart(2, '0')}` })),
+    { ref: R3A, name: 'r3' },
+    { ref: R3B, name: 'r3' },
+    { ref: COPY, name: '149' },
+  ];
+  const workspaceList = [
+    { workspace: 'ws_1', folder_ref: R3A, folder: '/Users/ana/career/r3', sandbox: true, mode: 'copy', created: '2026-11-05T09:00:00Z' },
+    { workspace: 'ws_2', folder_ref: R3B, folder: '/Users/ana/Sites/r3', sandbox: true, mode: 'copy', created: '2026-11-05T09:00:00Z' },
+    { workspace: 'ws_3', folder_ref: COPY, folder: '/Users/ana/agentbus-copies/ws_ab12cd/149', sandbox: true, mode: 'copy', created: '2026-11-05T09:00:00Z' },
+  ];
+  const sessions = [
+    row('s1', { folder: '/Users/ana/notes', started: '2026-11-05T09:01:00Z' }),
+    row('s2', { folder: '/Users/ana/Sites/r3', started: '2026-11-05T09:03:00Z' }),
+    // A session that ran in one of AgentBus's own copies: never a recent folder.
+    row('s3', { folder: '/Users/ana/.local/share/agentbus/sessions/ws_ff00aa11/app', started: '2026-11-05T09:04:00Z' }),
+  ];
+  async function openDialog(svc: ReturnType<typeof fakeService>) {
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    return { r, dialog: r.container.querySelector('.new-dialog')! };
+  }
+  const open = async () => {
+    const svc = fakeService({ sessions, events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: listed, workspaceList });
+    const { r, dialog } = await openDialog(svc);
+    await settle();
+    return { svc, r, dialog };
+  };
+  const buttons = (d: Element) => Array.from(d.querySelectorAll('.nd-recent button:not(.nd-all)')) as HTMLButtonElement[];
+
+  it('shows the recent folders only, newest first; the rest is under one All folders fold', async () => {
+    const { r, dialog } = await open();
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
+    expect(buttons(dialog).map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/Sites/r3', '/Users/ana/notes']);
+    const fold = dialog.querySelector('.nd-all')!;
+    expect(dialog.querySelectorAll('.nd-all').length).toBe(1);
+    // 22 ordinary + the other r3; the recent r3 and the copy are not among them.
+    expect(fold.textContent).toBe('All folders (23) ▸');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await click(fold);
+    expect(dialog.querySelector('.nd-all')!.getAttribute('aria-expanded')).toBe('true');
+    expect(buttons(dialog).length).toBe(2 + 23);
+    expect(buttons(dialog).slice(0, 2).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
+    await click(dialog.querySelector('.nd-all'));
+    expect(buttons(dialog).length).toBe(2);
+    r.unmount();
+  });
+
+  it('two folders with the same last part show enough of the path to differ, with the whole path on hover', async () => {
+    const { svc, r, dialog } = await open();
+    await click(dialog.querySelector('.nd-all'));
+    const r3 = buttons(dialog).filter((b) => /r3$/.test(b.textContent ?? ''));
+    expect(r3.map((b) => b.textContent).sort()).toEqual(['Sites/r3', 'career/r3']);
+    expect(r3.map((b) => b.getAttribute('title')).sort()).toEqual(['/Users/ana/Sites/r3', '/Users/ana/career/r3']);
+    // The label is the same with the fold shut: it does not change as it opens.
+    // Each goes by its own reference.
+    await click(r3.find((b) => b.textContent === 'career/r3'));
+    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
+    await submitForm(dialog);
+    expect(workspaceBody(svc)).toEqual({ folder_ref: R3A, mode: 'copy' });
+    r.unmount();
+  });
+
+  it('typing shows every folder that matches, from the fold too; nothing matching leaves the recent ones', async () => {
+    const { r, dialog } = await open();
+    const input = dialog.querySelector('input[name="folder"]');
+    await setValue(input, 'r3');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'career/r3']);
+    expect(dialog.querySelector('.nd-all')).toBeNull();
+    // A folder deep in the fold, found by a part of its name.
+    await setValue(input, 'proj17');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['proj17']);
+    // The path matches too.
+    await setValue(input, 'career');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['career/r3']);
+    // Nothing matches: the recent folders and the fold, as before.
+    await setValue(input, '/somewhere/new');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
+    expect(dialog.querySelector('.nd-all')).not.toBeNull();
+    r.unmount();
+  });
+
+  it('never lists AgentBus’s own copies: not as a recent folder, in the fold, or when typing', async () => {
+    const { r, dialog } = await open();
+    const everything = () => [dialog.textContent ?? '', ...buttons(dialog).map((b) => b.getAttribute('title') ?? '')].join(' ');
+    expect(everything()).not.toMatch(/ws_/);
+    await click(dialog.querySelector('.nd-all'));
+    expect(everything()).not.toMatch(/ws_|149|agentbus-copies|\/sessions\//);
+    expect(buttons(dialog).some((b) => b.textContent === 'app')).toBe(false);
+    const input = dialog.querySelector('input[name="folder"]');
+    await setValue(input, '149');
+    expect(everything()).not.toMatch(/ws_|agentbus-copies/);
+    await setValue(input, 'ws_');
+    expect(everything()).not.toMatch(/\/ws_|agentbus-copies|\/sessions\//);
+    r.unmount();
+  });
+
+  it('with no recent folder, the newest listed ones lead and the rest is under the fold', async () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ ref: `fld_00000000000000${String(i).padStart(2, '0')}`, name: `p${i}` }));
+    const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: many });
+    const { r, dialog } = await openDialog(svc);
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(many.slice(0, 10).map((f) => f.name));
+    expect(dialog.querySelector('.nd-all')!.textContent).toBe('All folders (4) ▸');
+    r.unmount();
+  });
+
+  it('a path that is one of AgentBus’s own copies is told from an ordinary one', () => {
+    expect(isAgentBusCopy('/Users/ana/.local/share/agentbus/sessions/ws_ab12/app')).toBe(true);
+    expect(isAgentBusCopy('/Users/ana/agentbus-copies/ws_ab12')).toBe(true);
+    expect(isAgentBusCopy('/home/ana/.agentbus/ws_ab12/149')).toBe(true);
+    expect(isAgentBusCopy('/Users/ana/Sites/agentbus-framework')).toBe(false);
+    expect(isAgentBusCopy('/Users/ana/Sites/ws_notes')).toBe(false);
+    expect(isAgentBusCopy('/Users/ana/agentbus/sessions/ws')).toBe(false);
+  });
+});

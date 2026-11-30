@@ -244,7 +244,7 @@ describe('the Settings page', () => {
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     expect(container.textContent).not.toContain('Last changed');
-    expect(container.textContent).toContain('Permissions');
+    expect(container.textContent).toContain('Sandbox');
   });
 
   it('has a plain control for every setting, in groups, and no Grants', async () => {
@@ -259,7 +259,7 @@ describe('the Settings page', () => {
     // Each group by its short name and one-line subtitle.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => [x.querySelector('.pr-n')!.textContent, x.querySelector('.pr-m2')!.textContent]);
     expect(heads.slice(0, 3)).toEqual([
-      ['Permissions', 'What agents may do through AgentBus'],
+      ['Sandbox', 'What agents may do in Sandbox sessions'],
       ['Config', 'Settings, skills and MCP servers each session gets'],
       ['Limits', 'How much agents may ask for'],
     ]);
@@ -299,6 +299,10 @@ describe('the Settings page', () => {
     }
     // The rules split into a Commands group and a Tools group.
     await pick(container, '[data-part="permissions"]');
+    // The tab is Sandbox, and says in one line whom its rules are for.
+    expect(container.querySelector('[data-part="permissions"] .pg-tab-n, [data-part="permissions"]')!.textContent).toContain('Sandbox');
+    expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply only to Sandbox sessions. Direct and Copy sessions have none.');
+    expect(container.textContent).not.toContain('Permissions');
     expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['Commands', 'Tools']);
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
     await pick(container, '[data-part="limits"]');
@@ -322,14 +326,14 @@ describe('the Settings page', () => {
     expect(container.querySelector('[data-part="permissions"]')!.textContent).not.toContain('Unsaved');
     // Add a tool in the Tools box (no prefix typed) and save.
     await setValue(container.querySelector('textarea[name="allow.tool"]'), 'list_turns\nget_turn\nmcp_github_*');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     // Saved as the one list: commands as typed, then tools with tool: added.
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ allow: ['go test', 'tool:list_turns', 'tool:get_turn', 'tool:mcp_github_*'] });
     expect(state.policy.allow).toEqual(['go test', 'tool:list_turns', 'tool:get_turn', 'tool:mcp_github_*']);
     // Editing the Commands box keeps the tools, and writes only its list.
     await setValue(container.querySelector('textarea[name="forbid"]'), 'rm -rf');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(api.patchPolicy.mock.calls[1][0]).toEqual({ forbid: ['rm -rf'] });
   });
@@ -343,7 +347,7 @@ describe('the Settings page', () => {
     await pick(container, '[data-part="permissions"]');
     // forbid starts ['git push']: commands box 'git push', tools box empty.
     await setValue(container.querySelector('textarea[name="forbid.tool"]'), 'tool:subagent\nedit');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     // Both land as one tool: prefix, so the gateway matches them.
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ forbid: ['git push', 'tool:subagent', 'tool:edit'] });
@@ -359,7 +363,7 @@ describe('the Settings page', () => {
     await flush();
     await pick(container, '[data-part="permissions"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(api.patchPolicy).toHaveBeenCalledTimes(1);
     expect(api.patchPolicy.mock.calls[0]).toEqual([{ forbid: ['git push', 'rm'] }, '"3"']);
@@ -432,7 +436,7 @@ describe('the Settings page', () => {
     state.info.version = 9; // changed elsewhere
     await pick(container, '[data-part="permissions"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(container.textContent).toContain('Changed elsewhere since this page read it.');
     expect(state.policy.forbid).toEqual(['git push']);
@@ -470,7 +474,7 @@ describe('the Settings page', () => {
     await setValue(container.querySelector('textarea[name="home_files"]'), '~/.aws/config');
     await pick(container, '[data-part="permissions"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(state.policy.forbid).toEqual(['git push', 'rm']);
     await pick(container, '[data-part="instructions"]');
@@ -492,7 +496,7 @@ describe('the Settings page', () => {
     await setValue(container.querySelector('textarea[name="policy"]'), JSON.stringify({ ...policy(), forbid: ['git push', 'rm'] }));
     await pick(container, '[data-part="permissions"]');
     await setValue(container.querySelector('textarea[name="ask"]'), 'git pull');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(state.policy.ask).toEqual(['git pull']);
     await pick(container, '[data-part="advanced"]');
@@ -514,7 +518,7 @@ describe('the Settings page', () => {
     await pick(container, '[data-part="permissions"]');
     expect((container.querySelector('textarea[name="allow"]') as HTMLTextAreaElement).value).toBe('go test');
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('x');
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await flush();
     expect(api.patchPolicy).toHaveBeenLastCalledWith({ allow: ['go test'] }, expect.any(String));
     expect(state.policy.forbid).toEqual(['x']);
@@ -527,16 +531,16 @@ describe('the Settings page', () => {
     const dirty = () => [...container.querySelectorAll('.pg-list [data-part]')].filter((x) => x.querySelector('.pr-dirty')).map((x) => x.getAttribute('data-part'));
     expect(dirty()).toEqual([]);
     await pick(container, '[data-part="permissions"]');
-    expect(button(container, 'Save permissions')!.disabled).toBe(true);
+    expect(button(container, 'Save sandbox')!.disabled).toBe(true);
     expect(container.querySelector('.pg-dirty')).toBeNull();
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     expect(dirty()).toEqual(['permissions']);
     expect(container.querySelector('.pg-main .pg-dirty')!.textContent).toBe('Unsaved changes');
-    expect(button(container, 'Save permissions')!.disabled).toBe(false);
+    expect(button(container, 'Save sandbox')!.disabled).toBe(false);
     // Put back as it was: nothing to save again.
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push');
     expect(dirty()).toEqual([]);
-    expect(button(container, 'Save permissions')!.disabled).toBe(true);
+    expect(button(container, 'Save sandbox')!.disabled).toBe(true);
     await pick(container, '[data-part="instructions"]');
     expect(button(container, 'Save instructions')!.disabled).toBe(true);
     await setValue(container.querySelector('textarea[name="instructions"]'), 'New words.');
@@ -570,7 +574,7 @@ describe('the Settings page', () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
     await back();
-    expect(ask()!.textContent).toContain('Your changes to Permissions are not saved.');
+    expect(ask()!.textContent).toContain('Your changes to Sandbox are not saved.');
     await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!);
     expect(ask()).toBeNull();
     // Escape is Cancel too.
@@ -624,7 +628,7 @@ describe('the Settings page', () => {
       await held;
       return { value: structuredClone(state.policy), etag: `"${state.info.version}"` };
     });
-    await click(button(container, 'Save permissions'));
+    await click(button(container, 'Save sandbox'));
     await act(async () => {
       cockpitLink(container)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     });
@@ -657,7 +661,7 @@ describe('the Settings page', () => {
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('permissions');
-    expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Permissions');
+    expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Sandbox');
     expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
     // The policy as saved, nested keys by their dotted path.
     await pick(container, '[data-part="advanced"]');
@@ -856,7 +860,7 @@ describe('the Settings page in the app', () => {
     await flush();
     await flush();
     expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
-    expect(r.container.textContent).toContain('Permissions');
+    expect(r.container.textContent).toContain('Sandbox');
   });
 
   it('shows the cockpit at /settings when the source keeps no settings', async () => {
