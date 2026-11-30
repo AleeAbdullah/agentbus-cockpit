@@ -155,8 +155,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   }, [folderKey]);
   const setRow = (i: number, w: Where | null) => setWheres((ws) => ws.map((x, j) => (j === i ? w : x)));
   const pick = (w: Where) => {
+    const at = Math.min(active, wheres.length - 1);
     setTypedRow(null);
-    setRow(Math.min(active, wheres.length - 1), w);
+    setRow(at, w);
+    // The folder just picked may leave the list (a typed match under the
+    // fold goes back under it), taking the focused button with it: the field
+    // has the focus.
+    rowRefs.current[at]?.focus();
   };
   // Adding or removing a row takes the button that did it away (remove goes
   // with its row; + Add folder at the last row), so focus moves to a row's
@@ -205,12 +210,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     const p = pathOf(f);
     return !p || !isAgentBusCopy(p);
   });
-  // A recent path is the listed folder with that path; where no path is known
-  // for a listed folder, its name (the last part) is all there is to match on.
+  // A recent path is the listed folder with that exact path, and no other: a
+  // name alone does not make two folders one (/work/app is not /other/app). A
+  // listed folder whose path is not known stays its own choice, and the recent
+  // path stays a path.
   const listedFor = (path: string): FolderInfo | undefined => {
     const c = cleanPath(path);
-    const last = c.split('/').pop() ?? '';
-    return listed.find((f) => pathOf(f) !== undefined && cleanPath(pathOf(f)!) === c) ?? listed.find((f) => pathOf(f) === undefined && f.name === last);
+    return listed.find((f) => pathOf(f) !== undefined && cleanPath(pathOf(f)!) === c);
   };
   const listedPick = (f: FolderInfo): FolderPick => ({ key: `ref:${f.ref}`, where: { ref: f.ref, machine: f.machine }, name: f.name || f.ref, path: pathOf(f), ref: f.ref });
   const recentEntries: FolderPick[] = [];

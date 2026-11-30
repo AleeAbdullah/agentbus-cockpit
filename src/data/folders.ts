@@ -164,14 +164,19 @@ export function shortPaths(paths: string[]): Map<string, string> {
   return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join('/') : p]));
 }
 
-// AgentBus's own copies of a folder: a path with a segment starting ws_ under
-// a folder of AgentBus's own (its data or copies folder: a segment starting
-// agentbus or .agentbus, as .../agentbus/sessions/ws_... or
-// .../agentbus-copies/ws_...). Never offered as a folder to start in.
+// AgentBus's own copies of a folder, in the two places they live: a ws_
+// folder in the sessions folder of AgentBus's data folder
+// (.../agentbus/sessions/ws_..., as ~/.local/share/agentbus by default) and a
+// ws_ folder in agentbus-copies (.../agentbus-copies/ws_...). Never offered as
+// a folder to start in. A project that merely has an agentbus folder above it
+// or a ws_ folder in it is not one. A data folder moved with AGENTBUS_HOME is
+// not known here: its copies are told only if it is still named agentbus.
 export function isAgentBusCopy(path: string): boolean {
   const parts = path.split('/').filter(Boolean);
   for (let i = 1; i < parts.length; i++) {
-    if (parts[i].startsWith('ws_') && parts.slice(0, i).some((p) => /^\.?agentbus/i.test(p))) return true;
+    if (!parts[i].startsWith('ws_')) continue;
+    if (/^agentbus-copies$/i.test(parts[i - 1])) return true;
+    if (parts[i - 1] === 'sessions' && i >= 2 && /^\.?agentbus$/i.test(parts[i - 2])) return true;
   }
   return false;
 }

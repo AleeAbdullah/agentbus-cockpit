@@ -2581,7 +2581,9 @@ describe('Several folders', () => {
     const folders = [{ ref: 'fld_00000000000000a1', name: 'app' }];
     const at = (id: string, folder: string, m: number) => row(id, { folder, started: `2026-11-05T09:0${m}:00Z` });
     const sessions = [at('s1', '/Users/ana/Sites/app', 4), at('s2', '/Users/ana/x', 3), at('s3', '/Users/ana/x/', 2), at('s4', '/Users/ana/y', 1)];
-    const svc = fakeService({ sessions, events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    // The workspace list gives the listed folder its path: the exact path is what makes them one.
+    const workspaceList = [{ workspace: 'ws_a', folder_ref: 'fld_00000000000000a1', folder: '/Users/ana/Sites/app', sandbox: true, mode: 'copy', created: '2026-11-05T09:00:00Z' }];
+    const svc = fakeService({ sessions, events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, workspaceList });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
@@ -2815,11 +2817,52 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     r.unmount();
   });
 
+  it('a recent path is never swapped for a listed folder of the same name: no path is known for it', async () => {
+    // No workspace list: the listed /other/app has no known path. The recent
+    // /work/app stays its own path; the listed one stays its own choice.
+    const svc = fakeService({
+      sessions: [row('s1', { folder: '/Users/ana/work/app', started: '2026-11-05T09:01:00Z' })],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      folders: [{ ref: 'fld_00000000000000a1', name: 'app' }],
+    });
+    const { r, dialog } = await openDialog(svc);
+    const lead = buttons(dialog);
+    expect(lead.map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/work/app']);
+    expect(dialog.querySelector('.nd-all')!.textContent).toBe('All folders (1) ▸');
+    await click(lead[0]);
+    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
+    await submitForm(dialog);
+    // Started in the path picked, not in the folder the name shares.
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/work/app', mode: 'copy' });
+    r.unmount();
+  });
+
+  it('picking a folder found by typing, under the fold, leaves the focus in the field', async () => {
+    const { r, dialog } = await open();
+    const input = dialog.querySelector('input[name="folder"]') as HTMLInputElement;
+    await act(async () => input.focus());
+    await setValue(input, 'proj17');
+    const found = buttons(dialog);
+    expect(found.map((b) => b.textContent)).toEqual(['proj17']);
+    // The button has the focus, as after a Tab, and goes when the pick is made.
+    await act(async () => found[0].focus());
+    await click(found[0]);
+    expect(dialog.contains(found[0])).toBe(false);
+    expect(document.activeElement).toBe(input);
+    r.unmount();
+  });
+
   it('a path that is one of AgentBus’s own copies is told from an ordinary one', () => {
     expect(isAgentBusCopy('/Users/ana/.local/share/agentbus/sessions/ws_ab12/app')).toBe(true);
     expect(isAgentBusCopy('/Users/ana/agentbus-copies/ws_ab12')).toBe(true);
-    expect(isAgentBusCopy('/home/ana/.agentbus/ws_ab12/149')).toBe(true);
+    expect(isAgentBusCopy('/home/ana/.agentbus/sessions/ws_ab12/149')).toBe(true);
+    expect(isAgentBusCopy('/Users/ana/Library/Application Support/agentbus/sessions/ws_ab12')).toBe(true);
     expect(isAgentBusCopy('/Users/ana/Sites/agentbus-framework')).toBe(false);
+    // An ordinary project that happens to hold agentbus or ws_ in its path.
+    expect(isAgentBusCopy('/Users/ana/Sites/agentbus-framework/ws_notes')).toBe(false);
+    expect(isAgentBusCopy('/Users/ana/agentbus/ws_notes')).toBe(false);
+    expect(isAgentBusCopy('/Users/ana/agentbus/sessions/notes/ws_x')).toBe(false);
     expect(isAgentBusCopy('/Users/ana/Sites/ws_notes')).toBe(false);
     expect(isAgentBusCopy('/Users/ana/agentbus/sessions/ws')).toBe(false);
   });
