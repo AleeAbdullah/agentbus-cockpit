@@ -42,9 +42,9 @@ interface NewSessionDialogProps {
 
 // What each mode does, under the choice.
 const MODE_NOTE: Record<WorkspaceMode, string> = {
-  direct: 'Works in your folder as it is — no copy to apply.',
+  direct: 'Works in your folder as it is, with no copy to apply.',
   copy: 'Works in a copy. Your folder changes only when you apply.',
-  sandbox: 'Works in a copy, under your permission rules (Settings, Sandbox). Your folder changes only when you apply.',
+  sandbox: 'Works in a copy, under your Sandbox rules. Your folder changes only when you apply.',
 };
 
 // A refused typed folder, in plain words. The service's own text is written
@@ -231,7 +231,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   }
   const restEntries = listed.filter((f) => !seenPicks.has(`ref:${f.ref}`)).map(listedPick);
   const leadPicks = recentEntries.length > 0 ? recentEntries : restEntries.slice(0, RECENT_KEEP);
-  const foldedPicks = recentEntries.length > 0 ? restEntries : restEntries.slice(RECENT_KEEP);
   // Each shown by its last part, or enough of its path to tell it from
   // another with the same last part. Worked out over every folder, so a label
   // does not change when the fold opens. A listed folder whose path is not
@@ -242,7 +241,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     e.path ? (shortOf.get(e.path) ?? e.name) : everyPick.filter((x) => x.name === e.name).length > 1 && e.ref ? `${e.name} · ${e.ref.slice(-4)}` : e.name;
   // The row being typed in, and what it holds. Picking a folder is not typing.
   const [typedRow, setTypedRow] = useState<number | null>(null);
-  const [showAll, setShowAll] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [name, setName] = useState('');
   // The session's mode, remembered per viewer: direct (the agent works in the
@@ -414,7 +412,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                       setTypedRow(i);
                       setRow(i, { path: e.target.value });
                     }}
-                    placeholder={leadPicks.length + foldedPicks.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
+                    placeholder={everyPick.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
                     spellCheck={false}
                     autoComplete="off"
                   />
@@ -435,21 +433,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     This folder is already in the list.
                   </Notice>
                 )}
-                {atRow && leadPicks.length + foldedPicks.length > 0 && (
+                {atRow && everyPick.length > 0 && (
                   <div className="nd-recent">
                     {typing(i, w) && everyPick.some((e) => matches(e, (w as { path: string }).path))
                       ? everyPick.filter((e) => matches(e, (w as { path: string }).path)).map((e) => pickButton(e, w))
-                      : (
-                        <>
-                          {leadPicks.map((e) => pickButton(e, w))}
-                          {foldedPicks.length > 0 && (
-                            <button type="button" className="nd-all" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
-                              All folders ({foldedPicks.length}) {showAll ? '▾' : '▸'}
-                            </button>
-                          )}
-                          {showAll && foldedPicks.map((e) => pickButton(e, w))}
-                        </>
-                      )}
+                      : leadPicks.map((e) => pickButton(e, w))}
                   </div>
                 )}
               </React.Fragment>

@@ -430,14 +430,10 @@ describe('New session', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    const lead = () => Array.from(dialog.querySelectorAll('.nd-recent button:not(.nd-all)')) as HTMLButtonElement[];
-    // The recent folder leads; every other listed folder is under one fold.
+    const lead = () => Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
+    // Only the recent folder shows; the listed ones are found by typing.
     expect(lead().map((b) => b.textContent)).toEqual(['old']);
     expect(lead()[0].getAttribute('title')).toBe('/Users/ana/old');
-    expect(dialog.querySelector('.nd-all')!.textContent).toContain('All folders (2)');
-    await click(dialog.querySelector('.nd-all'));
-    const picks = lead();
-    expect(picks.map((b) => b.textContent)).toEqual(['old', 'app', 'site']);
     // Nothing is picked until the person picks. Start with no folder says
     // which field is missing, and starts nothing.
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
@@ -446,8 +442,11 @@ describe('New session', () => {
     await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     expect(dialog.querySelector('.nd-missing')?.textContent).toBe('Pick a folder to start.');
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
-    await click(picks[2]);
-    expect(lead()[2].classList.contains('on')).toBe(true);
+    await setValue(dialog.querySelector('input[name="folder"]'), 'site');
+    expect(lead().map((b) => b.textContent)).toEqual(['site']);
+    await click(lead()[0]);
+    await act(async () => {});
+    expect(lead().map((b) => b.textContent)).toEqual(['old']);
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
     await submitForm(dialog);
@@ -559,6 +558,27 @@ describe('The mode selector', () => {
     r.unmount();
   });
 
+  it('each mode says what it does in one plain line', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    const note = () => dialog.querySelector('.nd-sandbox .nd-note')!.textContent;
+    await click(mode(dialog, 'direct'));
+    expect(note()).toBe('Works in your folder as it is, with no copy to apply.');
+    await click(mode(dialog, 'copy'));
+    expect(note()).toBe('Works in a copy. Your folder changes only when you apply.');
+    await click(mode(dialog, 'sandbox'));
+    expect(note()).toBe('Works in a copy, under your Sandbox rules. Your folder changes only when you apply.');
+    // No dash, no Settings path: each reads as one line like Copy's.
+    for (const m of ['direct', 'copy', 'sandbox']) {
+      await click(mode(dialog, m));
+      expect(note()).not.toMatch(/[—(]/);
+    }
+    r.unmount();
+  });
+
   it('Sandbox sends mode sandbox, says what it is, remembers it, and still takes several folders', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
@@ -567,7 +587,7 @@ describe('The mode selector', () => {
     const dialog = r.container.querySelector('.new-dialog')!;
     await click(mode(dialog, 'sandbox'));
     expect(mode(dialog, 'sandbox').getAttribute('aria-checked')).toBe('true');
-    expect(dialog.querySelector('.nd-sandbox .nd-note')!.textContent).toContain('under your permission rules');
+    expect(dialog.querySelector('.nd-sandbox .nd-note')!.textContent).toContain('under your Sandbox rules');
     expect(dialog.querySelector('button.nd-add-folder')).not.toBeNull();
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
@@ -2347,15 +2367,13 @@ describe('New session: the machine, then a folder on it', () => {
       ['con_b', 'box', true],
     ]);
     expect(selectIn(dialog, 'machine')!.value).toBe('con_a');
-    // The machine's recent folder leads; its other listed folder is under the fold.
-    expect(picks(dialog)).toEqual(['web', 'All folders (1) ▸']);
-    await click(dialog.querySelector('.nd-all'));
-    expect(picks(dialog)).toEqual(['web', 'All folders (1) ▾', 'app']);
+    // Only the machine's recent folder shows; its other listed folder is found by typing.
+    expect(picks(dialog)).toEqual(['web']);
     // A folder picked on one machine is dropped when the machine changes.
-    await click(Array.from(dialog.querySelectorAll('.nd-recent button')).find((b) => b.textContent === 'app'));
-    expect(dialog.querySelector('.nd-recent button.on')?.textContent).toBe('app');
+    await click(dialog.querySelector('.nd-recent button'));
+    expect(dialog.querySelector('.nd-recent button.on')?.textContent).toBe('web');
     await choose(dialog, 'con_c');
-    expect(picks(dialog)).toEqual(['ops', 'All folders (1) ▾', 'infra']);
+    expect(picks(dialog)).toEqual(['ops']);
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
     r.unmount();
@@ -2739,29 +2757,23 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     await settle();
     return { svc, r, dialog };
   };
-  const buttons = (d: Element) => Array.from(d.querySelectorAll('.nd-recent button:not(.nd-all)')) as HTMLButtonElement[];
+  const buttons = (d: Element) => Array.from(d.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
 
-  it('shows the recent folders only, newest first; the rest is under one All folders fold', async () => {
+  it('shows the recent folders only, newest first, with no fold; the rest is found by typing', async () => {
     const { r, dialog } = await open();
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
     expect(buttons(dialog).map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/Sites/r3', '/Users/ana/notes']);
-    const fold = dialog.querySelector('.nd-all')!;
-    expect(dialog.querySelectorAll('.nd-all').length).toBe(1);
-    // 22 ordinary + the other r3; the recent r3 and the copy are not among them.
-    expect(fold.textContent).toBe('All folders (23) ▸');
-    expect(fold.getAttribute('aria-expanded')).toBe('false');
-    await click(fold);
-    expect(dialog.querySelector('.nd-all')!.getAttribute('aria-expanded')).toBe('true');
-    expect(buttons(dialog).length).toBe(2 + 23);
-    expect(buttons(dialog).slice(0, 2).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
-    await click(dialog.querySelector('.nd-all'));
-    expect(buttons(dialog).length).toBe(2);
+    expect(dialog.querySelector('.nd-all')).toBeNull();
+    expect(dialog.textContent).not.toContain('All folders (');
+    // 25 folders are listed; only the 2 recent ones show, and typing finds another.
+    await setValue(dialog.querySelector('input[name="folder"]'), 'proj17');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['proj17']);
     r.unmount();
   });
 
   it('two folders with the same last part show enough of the path to differ, with the whole path on hover', async () => {
     const { svc, r, dialog } = await open();
-    await click(dialog.querySelector('.nd-all'));
+    await setValue(dialog.querySelector('input[name="folder"]'), 'r3');
     const r3 = buttons(dialog).filter((b) => /r3$/.test(b.textContent ?? ''));
     expect(r3.map((b) => b.textContent).sort()).toEqual(['Sites/r3', 'career/r3']);
     expect(r3.map((b) => b.getAttribute('title')).sort()).toEqual(['/Users/ana/Sites/r3', '/Users/ana/career/r3']);
@@ -2774,31 +2786,28 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     r.unmount();
   });
 
-  it('typing shows every folder that matches, from the fold too; nothing matching leaves the recent ones', async () => {
+  it('typing shows every listed folder that matches, recent or not; nothing matching leaves the recent ones', async () => {
     const { r, dialog } = await open();
     const input = dialog.querySelector('input[name="folder"]');
     await setValue(input, 'r3');
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'career/r3']);
-    expect(dialog.querySelector('.nd-all')).toBeNull();
-    // A folder deep in the fold, found by a part of its name.
+    // A folder that is not recent, found by a part of its name.
     await setValue(input, 'proj17');
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['proj17']);
     // The path matches too.
     await setValue(input, 'career');
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['career/r3']);
-    // Nothing matches: the recent folders and the fold, as before.
+    // Nothing matches: the recent folders, as before.
     await setValue(input, '/somewhere/new');
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
-    expect(dialog.querySelector('.nd-all')).not.toBeNull();
     r.unmount();
   });
 
-  it('never lists AgentBus’s own copies: not as a recent folder, in the fold, or when typing', async () => {
+  it('never lists AgentBus’s own copies: not as a recent folder, or when typing', async () => {
     const { r, dialog } = await open();
     const everything = () => [dialog.textContent ?? '', ...buttons(dialog).map((b) => b.getAttribute('title') ?? '')].join(' ');
     expect(everything()).not.toMatch(/ws_/);
-    await click(dialog.querySelector('.nd-all'));
-    expect(everything()).not.toMatch(/ws_|149|agentbus-copies|\/sessions\//);
+    expect(everything()).not.toMatch(/149|agentbus-copies|\/sessions\//);
     expect(buttons(dialog).some((b) => b.textContent === 'app')).toBe(false);
     const input = dialog.querySelector('input[name="folder"]');
     await setValue(input, '149');
@@ -2808,12 +2817,14 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     r.unmount();
   });
 
-  it('with no recent folder, the newest listed ones lead and the rest is under the fold', async () => {
+  it('with no recent folder, the newest 10 listed ones lead; typing finds the rest', async () => {
     const many = Array.from({ length: 14 }, (_, i) => ({ ref: `fld_00000000000000${String(i).padStart(2, '0')}`, name: `p${i}` }));
     const svc = fakeService({ sessions: [row('s1', { folder: undefined })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: many });
     const { r, dialog } = await openDialog(svc);
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(many.slice(0, 10).map((f) => f.name));
-    expect(dialog.querySelector('.nd-all')!.textContent).toBe('All folders (4) ▸');
+    expect(dialog.querySelector('.nd-all')).toBeNull();
+    await setValue(dialog.querySelector('input[name="folder"]'), 'p13');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['p13']);
     r.unmount();
   });
 
@@ -2829,7 +2840,9 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     const { r, dialog } = await openDialog(svc);
     const lead = buttons(dialog);
     expect(lead.map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/work/app']);
-    expect(dialog.querySelector('.nd-all')!.textContent).toBe('All folders (1) ▸');
+    // The listed `app` is found by typing, as its own choice.
+    await setValue(dialog.querySelector('input[name="folder"]'), 'app');
+    expect(buttons(dialog).map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/work/app', 'fld_00000000000000a1']);
     await click(lead[0]);
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
     await submitForm(dialog);

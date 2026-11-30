@@ -1366,6 +1366,3 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .wait-row .wait-cmd { font-family: var(--mono); font-size: var(--fs-s); }
 .wait-row .wait-stop { flex: none; font-size: var(--fs-s); }
 
-/* The fold under the folder field: every folder but the recent ones. */
-.nd-recent button.nd-all { margin-top: 0.125rem; font-size: var(--fs-xs); color: var(--run); }
-.nd-recent button.nd-all:hover { text-decoration: underline; }

@@ -26,6 +26,7 @@ import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, remembe
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime, steadyNow } from './data/liveStatus';
+import { workspaceTasks } from './data/workspaceTasks';
 import { askedWork } from './data/askedWork';
 import { refreshNow } from './utils/useNow';
 import { versionLabel } from './utils/format';
@@ -366,17 +367,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     }
     return out;
   }, [allSessions, queueView]);
-  // Each workspace's task: the title of the session (or sessions) whose turns
-  // run in it, newest first. The workspace list names no session.
-  const taskOfWorkspace = useMemo(() => {
-    const by = new Map<string, string[]>();
-    for (const s of allSessions ?? []) {
-      if (!s.workspace) continue;
-      const t = s.title || s.id;
-      by.set(s.workspace, [...(by.get(s.workspace) ?? []), t]);
-    }
-    return (ws: string) => by.get(ws)?.join(', ');
-  }, [allSessions]);
+  const taskOfWorkspace = useMemo(() => workspaceTasks(allSessions ?? []), [allSessions]);
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
   // Overview views (the queue) name a turn by this session fact, not by its
