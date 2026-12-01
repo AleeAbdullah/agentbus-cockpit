@@ -1377,3 +1377,13 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .wait-row .wait-cmd { font-family: var(--mono); font-size: var(--fs-s); }
 .wait-row .wait-stop { flex: none; font-size: var(--fs-s); }
 
+
+/* Waiting on: one row per session; a click opens its turns in queue order,
+   and a command of that session sits under it. */
+.wait-group { min-width: 0; }
+.wait-row .m-asked.expandable { cursor: pointer; }
+.wait-row .wait-more { flex: none; width: 1.25rem; height: 1.25rem; }
+.wait-row .asked-agent { color: var(--ink2); }
+.wait-row .asked-waiting { color: var(--ink3); }
+.wait-turns { margin: 0 0 0.25rem 5rem; display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--fs-s); color: var(--ink3); }
+.wait-group > .wait-row ~ .wait-row { margin-left: 5rem; }

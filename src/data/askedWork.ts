@@ -34,6 +34,12 @@ export interface AskedWork {
   // before it (its number and state) when the turn list has it.
   ahead?: number;
   behind?: { turn: string; number?: number; state: string };
+  // The turn's place in its session's queue (the turn list's own order), its
+  // number, and whether AgentBus delivered it (a result) rather than a person
+  // or an agent asking. Read from the same list as the conversation's queue.
+  place?: number;
+  number?: number;
+  delivered?: boolean;
 }
 
 // The turn directly before a queued turn in its own session: the latest asked
@@ -125,6 +131,9 @@ function waitedOn(
       sinceMs: isNaN(at) ? undefined : at,
       title: row?.title || undefined,
       harness: t.agent,
+      place: turnsOf?.(t.session).findIndex((x) => x.id === t.id),
+      number: t.number,
+      delivered: t.origin?.kind === 'result' || undefined,
       ...waitOf(t, turnsOf?.(t.session) ?? []),
     });
   };
@@ -135,7 +144,10 @@ function waitedOn(
     // An on over a whole session: each of its turns still queued or running.
     else if (on.filter?.session) for (const t of turnsOf?.(on.filter.session) ?? []) add(on, t);
   }
-  return out.sort((a, b) => a.id.localeCompare(b.id) || (a.turn ?? '').localeCompare(b.turn ?? ''));
+    // One session after another; within a session, the turn list's own order
+  // (the one the conversation's queue follows), not a sort of ours.
+  const at = (w: AskedWork) => (w.place !== undefined && w.place >= 0 ? w.place : 0);
+  return out.sort((a, b) => a.id.localeCompare(b.id) || at(a) - at(b) || (a.turn ?? '').localeCompare(b.turn ?? ''));
 }
 
 // True when the asking turn's events show the ask as a review: the tool call
@@ -200,4 +212,42 @@ export const SHELL_HARNESS = 'shell';
 // Whether asked work is a command (its agent's harness is shell) or an agent's turn.
 export function askedType(w: Pick<AskedWork, 'harness'>): 'command' | 'agent' {
   return w.harness === SHELL_HARNESS ? 'command' : 'agent';
+}
+
+// One session's turns the asking session waits on, in queue order: the head is
+// the running turn, else the first queued one.
+export interface WaitingSession {
+  id: string;
+  head: AskedWork;
+  turns: AskedWork[];
+  // How many turns wait behind the head.
+  waiting: number;
+}
+
+// One row per session, whoever asked for its turns. Keeps the input's order:
+// sessions by first appearance, turns as given (the queue's order).
+export function waitingSessions(asked: AskedWork[]): WaitingSession[] {
+  const by = new Map<string, AskedWork[]>();
+  for (const w of asked) by.set(w.id, [...(by.get(w.id) ?? []), w]);
+  return [...by].map(([id, turns]) => {
+    const head = turns.find((t) => t.state === 'running') ?? turns[0];
+    return { id, head, turns, waiting: turns.length - 1 };
+  });
+}
+
+// What a waited-on session is doing, without naming the agent (the row names
+// it): "working 18m 3s", "reviewing 2m", "queued · behind turn 2, running".
+export function askedDoing(w: AskedWork, review: boolean, askerRunning: boolean, now: number, waitedMs?: number): string {
+  if (w.state === 'running') {
+    const what = review ? 'reviewing' : 'working';
+    return w.sinceMs !== undefined ? `${what} ${formatElapsed(now - w.sinceMs)}` : what;
+  }
+  const q = review ? 'review queued' : 'queued';
+  if (askerRunning) return `${q} · starts when this turn ends`;
+  if (w.ahead) {
+    const b = w.behind;
+    return `${q} · ${b ? `behind ${b.number ? `turn ${b.number}` : 'its earlier turn'}${b.state === 'running' ? ', running' : ', queued'}` : `behind ${w.ahead === 1 ? '1 earlier turn' : `${w.ahead} earlier turns`}`}`;
+  }
+  if (waitedMs !== undefined && waitedMs < RUNNER_WAIT_MS) return review ? 'waiting to start the review' : 'waiting to start';
+  return `${q} · waiting for a runner`;
 }

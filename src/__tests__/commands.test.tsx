@@ -219,7 +219,7 @@ describe('Waiting on: everything a session waits for, above the message box', ()
     expect(types(r.container)).toEqual(['agent', 'command']);
     const [a, c] = rows(r.container);
     expect(a.querySelector('.asked-title')!.textContent).toBe('Build the export button');
-    expect(a.querySelector('.asked-line')!.textContent).toMatch(/^Codex is working on it · 1m \ds$/);
+    expect(a.querySelector('.asked-line')!.textContent).toMatch(/^working 1m \ds$/);
     expect(c.querySelector('.wait-cmd')!.getAttribute('title')).toBe(LONG);
     // Named by the program it runs; the whole line is on hover.
     expect(c.querySelector('.wait-cmd')!.textContent!.trim()).toBe('npx');

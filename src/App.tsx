@@ -1909,6 +1909,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           agentDot={agentDot}
           asked={askedOf(sessionView.id)}
           agentCommands={commands?.ofSession(sessionView.id)}
+          waitedCommands={commands ? askedOf(sessionView.id).flatMap((w) => commands.ofSession(w.id)) : undefined}
           onStopCommand={commands?.stop}
           onStopAsked={cancelQueued}
           onOpenSession={openSession}

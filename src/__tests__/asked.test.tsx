@@ -142,7 +142,7 @@ describe('asked work in the conversation', () => {
     const asked = (r: { container: HTMLElement }) => r.container.querySelector('.m-asked');
     // Queued behind the asking turn, which still runs.
     const queued = await render(<ConvoColumn {...props} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'queued' }]} />);
-    expect(asked(queued)!.textContent).toBe('Codex queued · starts when this turn ends');
+    expect(asked(queued)!.textContent).toBe('Codex · queued · starts when this turn ends');
     // It is a row of the Waiting on list above the message box, not a line of the chat.
     expect(asked(queued)!.closest('#c-reply .waiting-on .wait-row')).not.toBeNull();
     expect(queued.container.querySelector('#c-msgs .m-asked')).toBeNull();
@@ -153,7 +153,7 @@ describe('asked work in the conversation', () => {
     const running = await render(
       <ConvoColumn {...props} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'running', sinceMs: Date.now() - 125_000 }]} />
     );
-    expect(asked(running)!.textContent).toMatch(/^Codex is working on it · 2m \d+s$/);
+    expect(asked(running)!.textContent).toMatch(/^Codex · working 2m \d+s$/);
     expect(asked(running)!.querySelector('.run-spin')).not.toBeNull();
     running.unmount();
     // Running, with a way to open sessions: the line links to the asked
@@ -163,8 +163,8 @@ describe('asked work in the conversation', () => {
       <ConvoColumn {...props} onOpenSession={(id) => opened.push(id)} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'running' }]} />
     );
     // No extra words: the running line is the link.
-    expect(asked(linked)!.textContent).toBe('Codex is working on it');
-    expect(asked(linked)!.querySelector('button.origin-link')!.textContent).toBe('Codex is working on it');
+    expect(asked(linked)!.textContent).toBe('Codex · working');
+    expect(asked(linked)!.querySelector('button.origin-link')!.textContent).toBe('working');
     await act(async () => asked(linked)!.querySelector<HTMLButtonElement>('button.origin-link')!.click());
     expect(opened).toEqual(['c']);
     linked.unmount();
@@ -203,17 +203,17 @@ describe('asked work in the conversation', () => {
     );
     const lines = () => Array.from(r.container.querySelectorAll('.m-asked')).map((x) => x.textContent);
     // Just queued, behind nothing: it waits like a sent message.
-    expect(lines()).toEqual(['Waiting for the Codex review', 'DeepSeek flash is working on it']);
+    expect(lines()).toEqual(['Codex · waiting to start the review', 'DeepSeek flash · working']);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RUNNER_WAIT_MS - 1500);
     });
-    expect(lines()[0]).toBe('Waiting for the Codex review');
+    expect(lines()[0]).toBe('Codex · waiting to start the review');
     // The asking turn has ended, so no turn holds the queued one back: still
     // queued a few seconds on, it names the runner.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(lines()).toEqual(['Codex review queued · waiting for a runner', 'DeepSeek flash is working on it']);
+    expect(lines()).toEqual(['Codex · review queued · waiting for a runner', 'DeepSeek flash · working']);
     r.unmount();
   });
 
@@ -332,7 +332,7 @@ describe('asked work across sessions', () => {
     const lr = liveReplay([...runningParent, ...runningChild], { listAgents: async () => SAVED });
     const r = await render(<App dataSource={lr.source} />);
     await waitFor(
-      () => shownSession(r.container) === 'p' && r.container.querySelector('.m-asked .origin-link')?.textContent === 'Codex is working on it',
+      () => shownSession(r.container) === 'p' && r.container.querySelector('.m-asked .origin-link')?.textContent === 'working',
       'the asking session with a waiting line'
     );
     const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
@@ -378,16 +378,16 @@ describe('asked work across sessions', () => {
     const dotted = () =>
       Array.from(r.container.querySelectorAll('#sessions [data-session]')).some((x) => rowSession(x) === 'p' && x.querySelector('.s-icons .live'));
     // Just queued: it waits like a sent message, then names the runner.
-    await waitFor(() => shownSession(r.container) === 'p' && line() === 'Waiting for Codex', 'the waiting line');
+    await waitFor(() => shownSession(r.container) === 'p' && line() === 'waiting to start', 'the waiting line');
     expect(dotted()).toBe(true);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RUNNER_WAIT_MS + 500);
     });
-    await waitFor(() => line() === 'Codex queued · waiting for a runner', 'the queued line');
+    await waitFor(() => line() === 'queued · waiting for a runner', 'the queued line');
     expect(dotted()).toBe(true);
     // A runner starts it.
     rows = [{ ...rows[0], state: 'running', started: new Date(Date.now() - 3000).toISOString() }];
-    await waitFor(() => /^Codex is working on it · \d+s$/.test(line() ?? ''), 'the running line');
+    await waitFor(() => /^working \d+s$/.test(line() ?? ''), 'the running line');
     expect(dotted()).toBe(true);
     // It ends: the line and the dot go.
     rows = [{ ...rows[0], state: 'finished', ended: new Date().toISOString() }];
