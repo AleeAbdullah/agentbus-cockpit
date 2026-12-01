@@ -255,16 +255,17 @@ describe('the Settings page', () => {
     // Workspace is gone (empty after its settings retired), and Isolation with
     // it: the sandbox and network settings were retired, so there is no group
     // for them. Every other section keeps its place and content.
-    expect(parts).toEqual(['permissions', 'config', 'limits', 'instructions', 'advanced']);
+    expect(parts).toEqual(['permissions', 'agents', 'config', 'limits', 'instructions', 'advanced']);
     // Each group by its short name and one-line subtitle.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => [x.querySelector('.pr-n')!.textContent, x.querySelector('.pr-m2')!.textContent]);
-    expect(heads.slice(0, 3)).toEqual([
+    expect(heads.slice(0, 4)).toEqual([
       ['Sandbox', 'What agents may do in Sandbox sessions'],
+      ['Agents', 'What agents may do through AgentBus'],
       ['Config', 'Settings, skills and MCP servers each session gets'],
       ['Limits', 'How much agents may ask for'],
     ]);
     // No OS differences anywhere on the page.
-    for (const g of ['permissions', 'config', 'limits']) {
+    for (const g of ['permissions', 'agents', 'config', 'limits']) {
       await pick(container, `[data-part="${g}"]`);
       expect(container.textContent).not.toMatch(/macOS|Linux|Mac\b/);
     }
@@ -283,7 +284,8 @@ describe('the Settings page', () => {
     const advancedOnly = ['isolation'];
     expect([...SETTINGS_CONTROLS].sort()).toEqual(Object.keys(flatPolicy(policy())).filter((k) => !advancedOnly.includes(k)).sort());
     const groups: Record<string, string[]> = {
-      permissions: ['agent_api.apply', 'allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
+      permissions: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
+      agents: ['agent_api.apply'],
       config: ['home_files'],
       limits: ['limits.max_depth', 'limits.max_jobs_per_turn', 'limits.max_jobs_per_tree', 'limits.max_cost_usd_per_tree'],
     };
@@ -307,6 +309,30 @@ describe('the Settings page', () => {
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
     await pick(container, '[data-part="limits"]');
     expect((container.querySelector('input[name="limits.max_depth"]') as HTMLInputElement).value).toBe('2');
+  });
+
+  it('puts Agents may apply and the always-allowed line in the Agents group, true in every mode', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="agents"]');
+    expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply to every turn, in every mode.');
+    expect(container.querySelector('[data-key="agent_api.apply"]')!.textContent).toContain('in every mode');
+    expect(container.textContent).toContain('Agents may always read, list agents, start, review, stop and rename');
+    await pick(container, '[data-part="permissions"]');
+    expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
+    expect(container.textContent).not.toContain('Agents may always read');
+  });
+
+  it('says plainly that the default rules hold nothing', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="permissions"]');
+    const t = container.textContent!;
+    expect(t).toContain('with the default rules nothing is held.');
+    expect(t).toContain('held for you only when you narrow Allow');
+    expect(t).not.toContain('is held for you.');
   });
 
   // The one stored list holds commands and tool rules together; a tool rule
@@ -675,70 +701,15 @@ describe('the Settings page', () => {
   // other value a copy made that way, its method a detail of A copy.
 
   describe('Use my config', () => {
-    const open = async (findConfig: SettingsApi['findConfig'], home: string[] = []) => {
+    it('is hidden from the page even when the source can find config, and home_files stays editable', async () => {
       const f = fakeApi();
-      f.state.policy.home_files = home;
-      const api = { ...f.api, findConfig: vi.fn(findConfig) };
-      const r = await render(<SettingsPage api={api} onBack={() => {}} />);
+      const api = { ...f.api, findConfig: vi.fn(async () => ({ paths: [] })) };
+      const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
       await flush();
-      await pick(r.container, '[data-part="config"]');
-      const area = () => r.container.querySelector('textarea[name="home_files"]') as HTMLTextAreaElement;
-      return { ...r, api, area };
-    };
-
-    it('adds the found paths as unsaved changes, keeping every entry there', async () => {
-      const { container, api, area } = await open(
-        async () => ({
-          paths: [
-            { path: '~/.claude/settings.json', kind: 'file', size: 123 },
-            { path: '~/.aws/config', kind: 'file', size: 40 },
-            { path: '~/.claude/skills/', kind: 'folder', size: 900, files: 12 },
-            { path: '~/.config/gh/', kind: 'folder', size: 99_000_000, files: 3, over: true },
-          ],
-        }),
-        ['~/.aws/config', '~/.netrc'],
-      );
-      await click(button(container, 'Use my config'));
-      await flush();
-      expect(api.findConfig).toHaveBeenCalledTimes(1);
-      expect(area().value).toBe('~/.aws/config\n~/.netrc\n~/.claude/settings.json\n~/.claude/skills/');
-      expect(container.querySelector('[data-found]')!.textContent).toBe('Added 2 paths. Save to keep them.');
-      // A folder too big to copy is not added, and is named beside the button.
-      expect([...container.querySelectorAll('[data-over]')].map((x) => x.textContent)).toEqual([
-        '~/.config/gh/ is too big to copy (over 10,000 files or 64 MiB).',
-      ]);
-      // Not saved: the person looks, then saves as for any setting.
-      expect(api.patchPolicy).not.toHaveBeenCalled();
-      expect(container.querySelector('[data-part="config"]')!.textContent).toContain('Unsaved');
-      await click(button(container, 'Save config'));
-      await flush();
-      expect(api.patchPolicy.mock.calls[0][0]).toEqual({ home_files: ['~/.aws/config', '~/.netrc', '~/.claude/settings.json', '~/.claude/skills/'] });
-      // Once more: nothing new, nothing changed.
-      await click(button(container, 'Use my config'));
-      await flush();
-      expect(container.querySelector('[data-found]')!.textContent).toBe('Nothing new found.');
-      expect(container.querySelector('[data-part="config"]')!.textContent).not.toContain('Unsaved');
-    });
-
-    it('keeps what the person typed before pressing it', async () => {
-      const { container, area } = await open(async () => ({ paths: [{ path: '~/.gitconfig', kind: 'file', size: 9 }], from: 'mac' }));
-      await setValue(area(), '~/.ssh/config\n');
-      await click(button(container, 'Use my config'));
-      await flush();
-      expect(area().value).toBe('~/.ssh/config\n~/.gitconfig');
-      // Folders on several machines: the line says which one it looked on.
-      expect(container.querySelector('[data-found]')!.textContent).toBe('Added 1 path from mac. Save to keep them.');
-    });
-
-    it("shows the API's words when it fails, and changes nothing", async () => {
-      const { container, area } = await open(async () => {
-        throw new Error('This AgentBus cannot list your config: 404 page not found');
-      }, ['~/.aws/config']);
-      await click(button(container, 'Use my config'));
-      await flush();
-      expect(container.querySelector('.pg-find .form-error')!.textContent).toBe('This AgentBus cannot list your config: 404 page not found');
-      expect(area().value).toBe('~/.aws/config');
-      expect(container.querySelector('[data-part="config"]')!.textContent).not.toContain('Unsaved');
+      await pick(container, '[data-part="config"]');
+      expect(button(container, 'Use my config')).toBeUndefined();
+      expect(container.textContent).not.toContain('Use my config');
+      expect(container.querySelector('textarea[name="home_files"]')).not.toBeNull();
     });
 
     it('adds and keeps paths as a list, one each', () => {

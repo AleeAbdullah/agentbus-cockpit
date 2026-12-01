@@ -93,7 +93,7 @@ const TOOL = "tool:";
 const pkey = (c: Control): string => c.policyKey ?? c.key;
 const isTool = (s: string): boolean => s.startsWith(TOOL);
 
-type GroupId = "permissions" | "config" | "limits";
+type GroupId = "permissions" | "agents" | "config" | "limits";
 type Part = GroupId | "instructions" | "subscriptions" | "advanced";
 
 interface Group {
@@ -106,6 +106,11 @@ interface Group {
   side: string[];
 }
 
+// Use my config is hidden for 0.6.10: on the person's own computer a normal
+// turn uses the real home, so it does nothing. The code stays; home_files
+// stays editable here and in Advanced.
+const SHOW_USE_MY_CONFIG = false;
+
 const GROUPS: Group[] = [
   {
     id: "permissions",
@@ -113,8 +118,6 @@ const GROUPS: Group[] = [
     sub: "What agents may do in Sandbox sessions",
     lead: "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
     controls: [
-      { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" },
-        line: "An agent may apply a turn's changes to your folder. You always may." },
       // Commands and tools are one stored list each; the Tools boxes hold the
       // same list's entries that carry the TOOL prefix, shown without it.
       { key: "allow", policyKey: "allow", of: "cmd", name: "Allow", head: "Commands", kind: { t: "list", placeholder: "go test", mono: true },
@@ -131,10 +134,24 @@ const GROUPS: Group[] = [
         line: "Tools they may never use, one per line." },
     ],
     side: [
-      "Agents may always read, list agents, start, review, stop and rename work within the request they belong to.",
-      "The limits cap how much they ask for.",
-      "AgentBus decides every command and tool: Refuse wins, then Ask, then Allow. By default Allow holds * (every command) and tool:* (every tool), so a command or tool on none of the lists is held for you.",
+      "The limits cap how much agents ask for.",
+      "AgentBus decides every command and tool: Refuse wins, then Ask, then Allow.",
+      "By default Allow holds * (every command) and tool:* (every tool), so with the default rules nothing is held.",
+      "A command or tool is held for you only when you narrow Allow and it matches none of the lists.",
       "On a held command or tool, Allow once lets it run that turn only; Always allow adds it to the allow list.",
+    ],
+  },
+  {
+    id: "agents",
+    name: "Agents",
+    sub: "What agents may do through AgentBus",
+    lead: "These rules apply to every turn, in every mode.",
+    controls: [
+      { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" },
+        line: "An agent may apply a turn's changes to your folder, in every mode. You always may. Off by default." },
+    ],
+    side: [
+      "Agents may always read, list agents, start, review, stop and rename work within the request they belong to.",
     ],
   },
   {
@@ -146,7 +163,6 @@ const GROUPS: Group[] = [
         line: "Files and folders from your home, one per line, such as ~/.aws/config." },
     ],
     side: [
-      "Use my config adds the usual config files found on the folder's machine. Look them over, then save.",
       "Copied into each session's home at the start of each turn.",
       "MCP servers in your config load on every turn, reviews included. What a server does is outside AgentBus's record.",
       "The browser cannot run in AgentBus sessions.",
@@ -580,7 +596,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <React.Fragment key={c.key}>
       {c.head && <div className="pg-ctl-h">{c.head}</div>}
       <div className="pg-ctl" data-key={c.key}>
-        {home && api.findConfig && (
+        {home && SHOW_USE_MY_CONFIG && api.findConfig && (
           <span className="pg-find">
             <Button kind="secondary" small className="pg-find-btn" disabled={finding} onClick={useMyConfig}>
               {finding ? LOADING : "Use my config"}
