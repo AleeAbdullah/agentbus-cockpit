@@ -305,7 +305,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
             <fieldset className="ad-set" disabled={busy}>
-              <label>
+              <div className="nd-field">
                 <span>Harness</span>
                 <Seg
                   label="Harness"
@@ -326,8 +326,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ? `Not installed where ${PRODUCT} runs.`
                     : "The agent's loop and tools."}
                 </span>
-              </label>
-              <label>
+              </div>
+              <div className="nd-field">
                 <span>Access</span>
                 <Seg
                   label="Access"
@@ -350,7 +350,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       ? `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
                       : `${PRODUCT} adds your ${hName} sign-in to each call.`}
                 </span>
-              </label>
+              </div>
               {subscriptions && form.access === "subscription" && form.harness && (
                 <ConnectStep key={form.harness} harness={form.harness} api={subscriptions} />
               )}

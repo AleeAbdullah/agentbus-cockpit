@@ -579,6 +579,22 @@ describe('The mode selector', () => {
     r.unmount();
   });
 
+  it('the mode options are named by themselves, and the heading and the note click nothing', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await click(mode(dialog, 'copy'));
+    await click(dialog.querySelector('.nd-sandbox > span'));
+    await click(dialog.querySelector('.nd-sandbox .nd-note'));
+    expect(mode(dialog, 'copy').getAttribute('aria-checked')).toBe('true');
+    expect(mode(dialog, 'direct').getAttribute('aria-checked')).toBe('false');
+    // A <label> around the options would name the first one by its whole text.
+    for (const m of ['direct', 'copy', 'sandbox']) expect(mode(dialog, m).labels?.length ?? 0).toBe(0);
+    r.unmount();
+  });
+
   it('Sandbox sends mode sandbox, says what it is, remembers it, and still takes several folders', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
@@ -1664,7 +1680,7 @@ describe('The prompt box', () => {
 
 describe('Agents', () => {
   const formLabels = (r: { container: HTMLElement }) =>
-    Array.from(r.container.querySelectorAll('.agent-form .ad-set > label > span:first-child')).map((x) => x.textContent);
+    Array.from(r.container.querySelectorAll('.agent-form .ad-set > :is(label, .nd-field) > span:first-child')).map((x) => x.textContent);
 
   it('+ Agent opens the form: Harness, Access, Model, Name, and nothing that does not work', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });

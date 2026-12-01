@@ -466,7 +466,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         <div className="nd-note">
           {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
         </div>
-        <label className="nd-sandbox">
+        <div className="nd-field nd-sandbox">
           <span>Where it runs</span>
           <Seg
             label="Where the session runs"
@@ -485,7 +485,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             onChange={(v) => setMode(v as WorkspaceMode)}
           />
           <div className="nd-note">{MODE_NOTE[mode]}</div>
-        </label>
+        </div>
         <label>
           <span>Name (optional)</span>
           <input

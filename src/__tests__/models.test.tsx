@@ -123,3 +123,40 @@ describe('LiveDataSource.getModels', () => {
     expect(l).toEqual({ harness: 'claude', access: 'openrouter', models: [{ id: 'a/b', label: 'A: B' }, { id: 'c/d' }], source: 'api', fetched_at: '2026-11-13T10:00:00Z' });
   });
 });
+
+describe('The agent form choices', () => {
+  const harnesses: Harness[] = [
+    { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['sonnet'], any_model: true }, { kind: 'openrouter', label: 'OpenRouter key', models: ['x/y'], any_model: true, key_env: 'OPENROUTER_API_KEY' }] } as Harness,
+    { name: 'codex', label: 'Codex', found: true, runners: [], access: [{ kind: 'subscription', label: 'ChatGPT sign-in', models: [], any_model: true }] } as Harness,
+  ];
+
+  it('names each harness and access option by itself, and the heading and note click nothing', async () => {
+    const { container } = await render(
+      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={async () => ({ harness: 'claude', access: 'subscription', models: [], source: 'fixed' }) as ModelList} />,
+    );
+    await flush();
+    const on = (key: string) => [...container.querySelectorAll(`[data-${key}]`)].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute(`data-${key}`));
+    await click(container.querySelector('[data-harness="codex"]'));
+    await flush();
+    expect(on('harness')).toEqual(['codex']);
+    const fields = [...container.querySelectorAll('.ad-set > :is(label, .nd-field)')].filter((f) => f.querySelector('.nd-seg'));
+    expect(fields.length).toBeGreaterThan(1);
+    for (const f of fields) {
+      await click(f.querySelector(':scope > span'));
+      await click(f.querySelector('.nd-note'));
+    }
+    expect(on('harness')).toEqual(['codex']);
+    // Access: with the second option chosen, its heading and note keep it.
+    await click(container.querySelector('[data-harness="claude"]'));
+    await flush();
+    await click(container.querySelector('[data-access="openrouter"]'));
+    await flush();
+    for (const f of fields) {
+      await click(f.querySelector(':scope > span'));
+      await click(f.querySelector('.nd-note'));
+    }
+    expect(on('access')).toEqual(['openrouter']);
+    // A <label> around the options would name the first one by its whole text.
+    for (const b of container.querySelectorAll('[data-harness], [data-access]')) expect((b as HTMLButtonElement).labels?.length ?? 0).toBe(0);
+  });
+});
