@@ -67,3 +67,30 @@ describe('the Waiting on list names a command by its program', () => {
     r.unmount();
   });
 });
+
+describe('a command row reads like an agent row: the program where the agent would be, no "command" heading', () => {
+  const session = { id: 'p', title: 'p', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+  const line = 'coderabbit review --agent --uncommitted';
+  it('in Waiting on, for a shell turn and for a run_command row', async () => {
+    const asked: AskedWork[] = [{ id: 'sh1', turn: 't_sh', harness: 'shell', title: line, state: 'running', sinceMs: Date.now() - 5000 } as AskedWork];
+    const cmd = { id: 'c_1', line, state: 'running', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
+    for (const props of [{ asked }, { agentCommands: [cmd] }]) {
+      const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={[]} onSend={async () => undefined} pending={[]} onPending={() => {}} keyed {...props} />);
+      const row = r.container.querySelector('.waiting-on .wait-row')!;
+      expect(row.querySelector('.asked-agent')!.textContent!.trim()).toBe('coderabbit');
+      expect(row.querySelector('.asked-line')!.textContent).toMatch(/^reviewing/);
+      expect(row.querySelector('.asked-agent')!.getAttribute('title')).toBe(line);
+      expect(r.container.querySelector('.waiting-on')!.textContent!.toLowerCase()).not.toContain('command');
+      r.unmount();
+    }
+  });
+  it('in the conversation', async () => {
+    const { CommandLine } = await import('../components/CommandLine');
+    const c = { id: 'c_1', line, state: 'running', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
+    const r = await render(<CommandLine c={c} />);
+    expect(r.container.querySelector('.cmd-agent')!.textContent).toBe('coderabbit · reviewing');
+    expect(r.container.querySelector('.cmd-agent')!.getAttribute('title')).toBe(line);
+    expect(r.container.textContent!.toLowerCase()).not.toContain('command');
+    r.unmount();
+  });
+});

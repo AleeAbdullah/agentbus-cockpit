@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ApiCommand } from '../data/jobs';
 import { commandEnd, commandEnded, shortLine } from '../data/commands';
 import { formatElapsed } from '../data/liveStatus';
+import { programOf } from '../data/program';
 import { Button } from './Controls';
 import { Notice } from './Notice';
 
@@ -48,13 +49,18 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
   return (
     <div className={`shell cmd${c.state === 'failed' ? ' failed' : ''}`} data-command={c.id} data-state={c.state}>
       <div className="sh-h">
+        {/* The program, where an agent row has its agent; the whole line is on hover. */}
+        <span className="cmd-agent" title={c.line}>
+          <span className="asked-agent">{programOf(c.line).name}</span>
+          {c.state === 'running' && <> · <span className="cmd-verb">{programOf(c.line).verb}</span></>}
+          {c.state === 'queued' && <> · <span className="cmd-verb">queued</span></>}
+        </span>
         <code className="sh-line" title={c.line}>
           {c.state === 'running' && <i className="spin run-spin" aria-hidden />}$ {shortLine(c.line)}
         </code>
-        {c.state === 'queued' && <span className="sh-exit run">queued</span>}
         {c.state === 'running' && (
           <span className="sh-exit run cmd-time" title={SINCE_ASKED}>
-            running · {isNaN(asked) ? '' : formatElapsed(now - asked)}
+            {isNaN(asked) ? '' : formatElapsed(now - asked)}
           </span>
         )}
         {ended && (

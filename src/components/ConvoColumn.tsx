@@ -1085,12 +1085,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const ownCommands = waitingCommands.filter((c) => !rowSessions.has(c.session));
   const commandRow = (c: ApiCommand) => (
     <div key={c.id} className="wait-row" data-type="command" data-command={c.id} data-state={c.state}>
-      <span className="chip wait-type">command</span>
+      <span className="chip wait-type">agent</span>
       <div className="m-live wait-text" role="status">
         <span className={`live-line ${c.state === 'running' ? 'run' : 'dim'}`}>
           {c.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
           <span className="live-text">
-            <span className="asked-title wait-cmd" title={c.line}>
+            <span className="asked-agent wait-cmd" title={c.line}>
               {programOf(c.line).name}
             </span>
             <span className="sep"> · </span>
@@ -1433,14 +1433,14 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 // A command's own session holds one turn: a row of its own.
                 return (
                   <div key={w.turn ?? w.id} className="wait-row" data-type="command" data-state={w.state}>
-                    <span className="chip wait-type">command</span>
+                    <span className="chip wait-type">agent</span>
                     <div className="m-live m-asked" role="status" data-asked={w.id} data-state={w.state}>
                       <span className={`live-line ${w.state === 'running' ? 'run' : 'dim'}`}>
                         {w.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
                         <span className="live-text">
                           {w.title && (
                             <>
-                              <span className="asked-title wait-cmd" title={w.title}>
+                              <span className="asked-agent wait-cmd" title={w.title}>
                                 {programOf(w.title).name}
                               </span>
                               <span className="sep"> · </span>

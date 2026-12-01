@@ -1357,6 +1357,8 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 /* A command an agent handed to AgentBus (run_command): the shell entry's look,
    with its spinner before the line and Stop at the end. */
 .shell.cmd .sh-h { align-items: baseline; }
+.shell.cmd .cmd-agent { font-size: var(--fs-s); color: var(--ink2); white-space: nowrap; }
+.shell.cmd .cmd-agent .asked-agent { font-weight: 650; }
 .shell.cmd .sh-line .spin { display: inline-block; vertical-align: -2px; margin-right: 0.375rem; }
 .shell.cmd .cmd-stop { font-size: var(--fs-s); }
 .shell.cmd .sh-fold { display: block; }
@@ -1372,7 +1374,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .wait-row .m-live { flex: 1; min-width: 0; margin: 0; height: auto; min-height: 1.5rem; }
 .wait-row .m-live .live-line { white-space: normal; }
 .wait-row .wait-type { flex: none; min-width: 4.5rem; justify-content: center; margin: 0; padding: 0.0625rem 0.5rem; font-size: var(--fs-s); }
-.wait-row .wait-cmd { font-family: var(--mono); font-size: var(--fs-s); }
 .wait-row .wait-stop { flex: none; font-size: var(--fs-s); }
 
 

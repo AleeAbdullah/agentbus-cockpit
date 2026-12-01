@@ -108,7 +108,7 @@ describe('a command in the chat', () => {
     expect(line.getAttribute('title')).toBe(LONG);
     expect(line.textContent).toBe(`$ ${shortLine(LONG)}`);
     expect(line.textContent!.endsWith('…')).toBe(true);
-    expect(r.container.querySelector('.cmd-time')!.textContent).toMatch(/^running · 2m 5s$/);
+    expect(r.container.querySelector('.cmd-time')!.textContent).toMatch(/^2m 5s$/);
     expect(r.container.querySelector('.spin')).not.toBeNull();
     await click(r.container.querySelector('.cmd-stop'));
     expect(onStop).toHaveBeenCalledWith('c_1');
@@ -216,7 +216,7 @@ describe('Waiting on: everything a session waits for, above the message box', ()
     // The list is above the input, not in the chat.
     expect(r.container.querySelector('#c-msgs .wait-row')).toBeNull();
     expect(r.container.querySelector('#c-reply .waiting-on .sub-h')!.textContent).toBe('Waiting on');
-    expect(types(r.container)).toEqual(['agent', 'command']);
+    expect(types(r.container)).toEqual(['agent', 'agent']);
     const [a, c] = rows(r.container);
     expect(a.querySelector('.asked-title')!.textContent).toBe('Build the export button');
     expect(a.querySelector('.asked-line')!.textContent).toMatch(/^working 1m \ds$/);
@@ -241,7 +241,7 @@ describe('Waiting on: everything a session waits for, above the message box', ()
       <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={agents} asked={asked} agentCommands={commands} onStopCommand={async () => 'stopping'} />
     );
     const r = await render(view([agentWork], [cmd('c_1')]));
-    expect(types(r.container)).toEqual(['agent', 'command']);
+    expect(types(r.container)).toEqual(['agent', 'agent']);
     // The command ends: its row goes, the agent's stays.
     const done = cmd('c_1', { state: 'finished', exit_code: 0, output: 'ok', duration_ms: 1000 });
     await act(async () => r.root.render(view([agentWork], [done])));
@@ -259,7 +259,7 @@ describe('Waiting on: everything a session waits for, above the message box', ()
       <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} asked={[shellWork]} onStopAsked={async () => 'stopping'}
         agentCommands={[cmd('t_sh1', { line: LONG })]} onStopCommand={async () => 'stopping'} />
     );
-    expect(types(r.container)).toEqual(['command']);
+    expect(types(r.container)).toEqual(['agent']);
     const [row] = rows(r.container);
     expect(row.querySelector('.wait-cmd')!.getAttribute('title')).toBe(LONG);
     expect(row.querySelector('.asked-line')!.textContent).toMatch(/^running · (29|3\d)s$/);

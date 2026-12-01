@@ -194,7 +194,7 @@ describe('a turn of the shell agent in the chat', () => {
     );
     const cmd = r.container.querySelector('[data-command="t_bang"]')!;
     expect(cmd.getAttribute('data-state')).toBe('running');
-    expect(cmd.querySelector('.cmd-time')?.textContent).toMatch(/^running · /);
+    expect(cmd.querySelector('.cmd-agent')?.textContent).toMatch(/^sleep · running/);
     await click(cmd.querySelector('.cmd-stop'));
     await flush();
     expect(onStopAsked).toHaveBeenCalledWith('t_bang');
