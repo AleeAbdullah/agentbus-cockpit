@@ -5,7 +5,7 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { App, TURN_END_POLL_MS } from '../App';
-import { UPDATE_WAITING, ApplyPanel, groupByFolder, MERGE_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
+import { UPDATE_WAITING, ApplyPanel, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, UpdateState } from '../types';
 // getWorkspaceChanges/applyWorkspace/discardWorkspace act on the session's
@@ -1144,6 +1144,13 @@ describe('Update from my folder', () => {
   it('the merge request is the goal only: no file list, no steps', () => {
     expect(MERGE_REQUEST).toBe("My folder changed while you worked. Bring it into your work and tell me when it's ready to apply.");
     expect(MERGE_REQUEST).not.toMatch(/\.txt|\.go|files:/);
+  });
+
+  it('the review request asks for every unapplied change, not one turn', () => {
+    expect(REVIEW_REQUEST).toBe(
+      'Please review all changes that have not been applied yet, across every unapplied turn. List any problems, most serious first.'
+    );
+    expect(REVIEW_REQUEST).not.toMatch(/turn \d/);
   });
 
   it('no conflicts: the Update button is disabled', async () => {

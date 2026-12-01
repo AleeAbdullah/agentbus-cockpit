@@ -18,7 +18,7 @@ import { useTabShown } from './data/useTabShown';
 import { SubscriptionApi } from './components/ConnectStep';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
-import { ApplyPanel, MERGE_REQUEST, refusedTooBig } from './components/Changes';
+import { ApplyPanel, MERGE_REQUEST, REVIEW_REQUEST, refusedTooBig } from './components/Changes';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
@@ -1609,15 +1609,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     (a, b) => Number(a.harness === authorHarness) - Number(b.harness === authorHarness)
   );
   const defaultReviewer = reviewOptions.find((a) => a.harness !== authorHarness)?.id ?? reviewOptions[0]?.id ?? '';
-  // Fills the message box with a plain review request for the turn the apply
-  // preview names, and switches the picker beside Send to the reviewer. The
-  // person presses Send; nothing is sent here.
+  // Fills the message box with a plain review request for everything not yet
+  // applied (the set Apply writes, across turns), and switches the picker beside
+  // Send to the reviewer. The person presses Send; nothing is sent here.
   const reviewTurn = (agentId: string) => {
-    const p = shownPreview?.p;
-    if (!previewSession || !p?.turn) return;
-    const n = turns.find((t) => t.id === p.turn)?.turnNumber;
-    const what = n ? `the changes from turn ${n}` : 'these changes';
-    setPrefill({ session: previewSession, text: `Please review ${what}. List any problems, most serious first.`, agent: agentId });
+    if (!previewSession) return;
+    setPrefill({ session: previewSession, text: REVIEW_REQUEST, agent: agentId });
   };
   // Fills the message box with the goal-only merge request (Merge put both
   // sides in the files; the agent finds them), and switches the picker beside

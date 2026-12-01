@@ -139,6 +139,11 @@ export const UPDATE_WAITING = 'Updating… it is waiting behind a running turn.'
 // the merge runs.
 export const MERGE_REQUEST = "My folder changed while you worked. Bring it into your work and tell me when it's ready to apply.";
 
+// The Review button's request. Apply writes every unapplied turn, so Review asks
+// about the same set and names no single turn
+export const REVIEW_REQUEST =
+  'Please review all changes that have not been applied yet, across every unapplied turn. List any problems, most serious first.';
+
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
 // The turn panel's Changes tab: what this one turn changed, read-only. The
