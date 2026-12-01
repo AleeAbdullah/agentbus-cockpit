@@ -139,9 +139,9 @@ describe('Served by agentbus', () => {
     expect(r.container.querySelector('form.connect')).not.toBeNull();
     // Its command shows as code, never with backticks.
     expect(r.container.querySelector('.connect-error')?.textContent).toBe(SIGN_IN_EXPIRED.replace(/`/g, ''));
-    expect(r.container.querySelector('.connect-error code')?.textContent).toBe('agentbus up');
+    expect(r.container.querySelector('.connect-error code')?.textContent).toBe('agentbus open');
     expect((r.container.querySelector('input[name="address"]') as HTMLInputElement).value).toBe(window.location.origin);
-    expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, start agentbus up again.');
+    expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, run agentbus open.');
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
     r.unmount();
   });

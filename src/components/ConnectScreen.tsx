@@ -41,11 +41,11 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
         <p className="connect-hint">
           {served ? (
             <>
-              For a new sign-in link, start <code>agentbus up</code> again.
+              For a new sign-in link, run <code>agentbus open</code>.
             </>
           ) : (
             <>
-              <code>agentbus up</code> prints a sign-in link.
+              <code>agentbus up</code> prints a sign-in link; <code>agentbus open</code> makes a new one.
             </>
           )}{' '}
           Or paste the token: the file <code>token</code> in the data folder <code>agentbus up</code> printed when it started.

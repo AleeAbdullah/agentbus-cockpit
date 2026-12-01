@@ -156,7 +156,7 @@ export function takeSignInCode(loc: Location = window.location, hist: History = 
 }
 
 export const SIGN_IN_EXPIRED =
-  'The sign-in link was already used or has expired. Start `agentbus up` again for a new one.';
+  'The sign-in link was already used or has expired. Run `agentbus open` for a new one.';
 
 // Trades the code for the token, once (POST /api/v0/signin). Returns the
 // token, or a plain sentence saying what went wrong.
