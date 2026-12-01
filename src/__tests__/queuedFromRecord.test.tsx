@@ -298,4 +298,36 @@ describe('queued turns from the record', () => {
     // The same with the quiet line hidden (the person's own Edit): still there.
     r.unmount();
   });
+
+  it('queued turns render in the record’s queue order, one list: a delivery queued before the person’s message comes first, both with the queued line, and only the person’s has Edit and Cancel', async () => {
+    const mine: Pending = { key: 'kM', prompt: 'my later words', turnsAtSend: 0, state: 'queued', turn: 't_mine', ahead: 1 };
+    const r = await render(
+      <Column
+        pending={[mine]}
+        cancel={async () => 'stopping'}
+        queued={[
+          { id: 't_result', prompt: '[AgentBus] command result', ahead: 1, byOthers: true } as never,
+          { id: 't_mine', ahead: 2 },
+        ]}
+      />
+    );
+    expect(prompts(r.container)).toEqual(['[AgentBus] command result', 'my later words']);
+    const [first, second] = rows(r.container);
+    expect(first.querySelector('.tb-state')!.textContent).toBe('queued · runs after the running turn');
+    expect(second.querySelector('.tb-state')!.textContent).toBe('queued · runs after 2 turns');
+    expect(first.querySelector('.pend-edit')).toBeNull();
+    expect(first.querySelector('.pend-cancel')).toBeNull();
+    expect(second.querySelector('.pend-edit')).not.toBeNull();
+    expect(second.querySelector('.pend-cancel')).not.toBeNull();
+    r.unmount();
+  });
+
+  it('a message just sent that the record does not list yet goes last', async () => {
+    const sending: Pending = { key: 'kS', prompt: 'just sent', turnsAtSend: 0, state: 'sending' };
+    const r = await render(
+      <Column pending={[sending]} queued={[{ id: 't_a', prompt: 'first in queue', ahead: 1 }, { id: 't_b', prompt: 'second', ahead: 2, byOthers: true } as never]} />
+    );
+    expect(Array.from(r.container.querySelectorAll('.tb.pending .bubble')).map((b) => b.textContent)).toEqual(['first in queue', 'second', 'just sent']);
+    r.unmount();
+  });
 });

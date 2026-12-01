@@ -297,6 +297,8 @@ export interface Pending {
   // A turn only the record lists, whose prompt has not been read yet: Cancel
   // works, Edit waits for the text.
   promptLoading?: boolean;
+  // Queued by AgentBus or another agent: shown in the queue, not editable.
+  byOthers?: boolean;
   // A Cancel or Edit of it while queued is on its way.
   cancelling?: 'cancel' | 'edit';
   // Why a Cancel or Edit did not take, in plain words or the API's.
@@ -358,6 +360,9 @@ export interface QueuedRow {
   agent?: string;
   ahead?: number;
   prompt?: string;
+  // Asked by AgentBus (a delivered result) or another agent, not the person:
+  // it shows in the queue, and the person may not edit or cancel it.
+  byOthers?: boolean;
 }
 
 // An update of a session's pending messages.
@@ -644,6 +649,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       turn: q.id,
       agent: q.agent,
       fromRecord: true,
+      byOthers: q.byOthers,
       cancelling: recordUi[q.id]?.cancelling,
       cancelError: recordUi[q.id]?.cancelError,
     });
@@ -654,14 +660,35 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // queued turn: it shows as queued, with the turn's id and place in line,
   // and keeps its own prompt. Cancel works on it; sending it again would not.
   const queuedByKey = new Map((queuedTurns ?? []).flatMap((q) => (q.key ? [[q.key, q] as const] : [])));
-  const shownPending = [
-    ...pending.map((p): Pending => {
-      const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
-      if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'queued', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
-      return p.state === 'queued' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
-    }),
-    ...recordRows,
-  ];
+  // One queue, in the record's order (asked time, as the turn list gives it):
+  // each queued turn once, whoever asked for it. The person's own message for a
+  // turn is the same row, kept as the browser holds it. A message the record
+  // does not list yet (just sent, or failed) goes at the end.
+  const asOwn = (p: Pending): Pending => {
+    const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
+    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'queued', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
+    return p.state === 'queued' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
+  };
+  const ownByTurn = new Map<string, Pending>();
+  for (const p of pending) {
+    const m = asOwn(p);
+    if (m.turn && aheadOf.has(m.turn)) ownByTurn.set(m.turn, m);
+    else if (p.state !== 'failed' || !p.turn) {
+      const q = (queuedTurns ?? []).find((x) => x.key && x.key === p.key);
+      if (q) ownByTurn.set(q.id, m);
+    }
+  }
+  const recordById = new Map(recordRows.map((r) => [r.turn!, r]));
+  const inQueue = new Set<Pending>();
+  const queueOrder: Pending[] = [];
+  for (const q of queuedTurns ?? []) {
+    const row = ownByTurn.get(q.id) ?? recordById.get(q.id);
+    if (row && !inQueue.has(row)) {
+      inQueue.add(row);
+      queueOrder.push(row);
+    }
+  }
+  const shownPending = [...queueOrder, ...pending.map(asOwn).filter((p) => ![...ownByTurn.values()].some((o) => o.key === p.key))];
 
   // A pending copy goes once its turn is listed: the turn that carries its
   // key, or, from a source that keeps no keys, any turn newer than the send.
@@ -987,7 +1014,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     : `${STATE.queued} · waiting for a runner`
                 : `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`}
           </span>
-          {p.state === 'queued' && p.turn && onCancelQueued && (
+          {p.state === 'queued' && p.turn && onCancelQueued && !p.byOthers && (
             <>
               <Button kind="link" className="pend-edit" disabled={!!p.cancelling || !!p.promptLoading} onClick={() => withdraw(p, 'edit')}>
                 {p.cancelling === 'edit' ? 'Editing…' : 'Edit'}
