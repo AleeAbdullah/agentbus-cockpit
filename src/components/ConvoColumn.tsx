@@ -628,9 +628,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // a turn shows at once and is the same row as the record's turn: it keeps
   // its place and takes the record's place in line. Cancel and Edit state of
   // a row that is only the record's is kept here, by turn.
-  // Turns this person's own Edit stopped and replaced with a new one: the
-  // stopped original is not shown (its text is in the new message).
-  const [editedTurns, setEditedTurns] = useState<Set<string>>(new Set());
   const [recordUi, setRecordUi] = useState<Record<string, { cancelling?: 'cancel' | 'edit'; cancelError?: string; gone?: boolean }>>({});
   const recordRows: Pending[] = [];
   const ownTurn = new Set(pending.flatMap((p) => (p.turn ? [p.turn] : [])));
@@ -880,7 +877,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       if (p.fromRecord) setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
-        setEditedTurns((s) => new Set(s).add(turn));
         const text = editText(p);
         if (p.agent && p.agent !== SHELL_HARNESS) setPicked(p.agent);
         setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
@@ -1131,17 +1127,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 {refusedAfter(ti + 1).map(pendingRow)}
               </>
             );
+            // A turn stopped before it started (a Cancel or an Edit of a
+            // queued message) shows nothing; what follows it still shows.
             if (neverStarted(turn)) {
-              return (
-                <React.Fragment key={turn.id}>
-                  {!editedTurns.has(turn.id) && (
-                    <div className="tb-quiet" data-turn={turn.id}>
-                      cancelled before it started
-                    </div>
-                  )}
-                  {after}
-                </React.Fragment>
-              );
+              return <React.Fragment key={turn.id}>{after}</React.Fragment>;
             }
             const isSelected = selectedTurn?.id === turn.id;
             // The selected turn carries the mark at the turn and call levels.

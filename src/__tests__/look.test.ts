@@ -207,8 +207,7 @@ describe('the apply panel', () => {
     expect(body('.ctx-track.dense')).toMatch(/gap: 1px/);
   });
 
-  it('a queued message’s Edit and Cancel are small and quiet like the foot’s other text, and a turn stopped before it started has a quiet line', () => {
+  it('a queued message’s Edit and Cancel are small and quiet like the foot’s other text', () => {
     expect(css).toMatch(/\.tb-foot \.link-btn \{[^}]*font-size: var\(--fs-s\)/);
-    expect(css).toMatch(/\.tb-quiet \{[^}]*font-size: var\(--fs-s\)/);
   });
 });

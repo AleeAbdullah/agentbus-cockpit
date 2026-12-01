@@ -258,7 +258,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .tb-foot .link-btn:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
 .tb-foot .link-btn:disabled { opacity: 0.5; cursor: default; }
 /* A turn stopped before it started: one quiet line where it sat. */
-.tb-quiet { font-size: var(--fs-s); color: var(--ink3); margin: 0.375rem 0; }
 .tb-state { font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 65%; }
 .tb-stat { margin-left: auto; font-size: var(--fs-s); color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tb-discarded { flex: none; font-size: var(--fs-xs); color: var(--ink3); background: var(--code-bg); border-radius: 0.3rem; padding: 0 0.35rem; white-space: nowrap; }

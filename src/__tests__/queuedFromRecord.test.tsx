@@ -239,12 +239,11 @@ describe('queued turns from the record', () => {
     expect(neverStarted(turnRow('e', 1, { state: 'finished', stopped: undefined }) as never)).toBe(false);
   });
 
-  it('a stopped-before-it-started turn is one quiet line, not a turn card; a stopped turn that ran is still a card', async () => {
+  it('a stopped-before-it-started turn shows nothing, no card and no line; a stopped turn that ran is still a card', async () => {
     const s = withTurns([turnRow('t_old', 618), turnRow('t_ran', 619, { startedAt: '2026-12-01T07:00:00Z', startedSeq: 3, modelCalls: 2 })]);
     const r = await render(<Col2 s={s} />);
-    const quiet = Array.from(r.container.querySelectorAll('.tb-quiet'));
-    expect(quiet.map((q) => q.textContent?.trim())).toEqual(['cancelled before it started']);
-    expect(quiet[0].getAttribute('data-turn')).toBe('t_old');
+    expect(r.container.querySelector('[data-turn="t_old"]')).toBeNull();
+    expect(r.container.textContent).not.toContain('cancelled before it started');
     // Only the turn that ran is a card; the cancelled one's text is not shown.
     expect(Array.from(r.container.querySelectorAll('.tb-h b')).map((b) => b.textContent)).toEqual(['Turn 619']);
     expect(r.container.textContent).not.toContain('Turn 618');
@@ -260,18 +259,20 @@ describe('queued turns from the record', () => {
     await act(async () => {
       r.root.render(<Col2 s={withTurns([turnRow('t_old', 618)])} cancel={cancel} queued={[{ id: 't_new', prompt: 'same words' }]} />);
     });
-    expect(r.container.querySelectorAll('.tb-quiet').length).toBe(0);
+    expect(r.container.textContent).not.toContain('cancelled before it started');
     expect(r.container.querySelectorAll('.tb-h').length).toBe(0);
     expect(prompts(r.container)).toEqual(['same words']);
     r.unmount();
-    // A Cancel (not an Edit) leaves the one quiet line.
+    // A Cancel shows nothing either.
     const r2 = await render(<Col2 s={withTurns([])} cancel={cancel} queued={[{ id: 't_c', prompt: 'drop me' }]} />);
     await click(rows(r2.container)[0].querySelector('.pend-cancel'));
     await flush();
     await act(async () => {
       r2.root.render(<Col2 s={withTurns([turnRow('t_c', 5)])} cancel={cancel} />);
     });
-    expect(r2.container.querySelectorAll('.tb-quiet').length).toBe(1);
+    expect(r2.container.textContent).not.toContain('cancelled before it started');
+    expect(r2.container.querySelectorAll('.tb-h').length).toBe(0);
+    expect(prompts(r2.container)).toEqual([]);
     r2.unmount();
   });
 
