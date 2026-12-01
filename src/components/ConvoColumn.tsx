@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
-import { harnessName, turnNotes } from '../data/turns';
+import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
@@ -616,6 +616,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // a turn shows at once and is the same row as the record's turn: it keeps
   // its place and takes the record's place in line. Cancel and Edit state of
   // a row that is only the record's is kept here, by turn.
+  // Turns this person's own Edit stopped and replaced with a new one: the
+  // stopped original is not shown (its text is in the new message).
+  const [editedTurns, setEditedTurns] = useState<Set<string>>(new Set());
   const [recordUi, setRecordUi] = useState<Record<string, { cancelling?: 'cancel' | 'edit'; cancelError?: string; gone?: boolean }>>({});
   const recordRows: Pending[] = [];
   const ownTurn = new Set(pending.flatMap((p) => (p.turn ? [p.turn] : [])));
@@ -857,6 +860,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       if (p.fromRecord) setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
+        setEditedTurns((s) => new Set(s).add(turn));
         if (p.agent) setPicked(p.agent);
         setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
         inputRef.current?.focus();
@@ -1093,6 +1097,30 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
           {refusedAfter(0).map(pendingRow)}
           {session.turnsList.map((turn, ti) => {
+            // A turn stopped before it started is not a turn: gone when the
+            // person's Edit replaced it, else one quiet line where it sat.
+            // Whatever follows a turn renders the same, whatever the turn looks like.
+            const after = (
+              <>
+                {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
+                  <CommandLine key={c.id} c={c} onStop={onStopCommand} />
+                ))}
+                {refusedAfter(ti + 1).map(pendingRow)}
+              </>
+            );
+            if (neverStarted(turn)) {
+              return (
+                <React.Fragment key={turn.id}>
+                  {!editedTurns.has(turn.id) && (
+                    <div className="tb-quiet" data-turn={turn.id}>
+                      cancelled before it started
+                    </div>
+                  )}
+                  {after}
+                </React.Fragment>
+              );
+            }
             const isSelected = selectedTurn?.id === turn.id;
             // The selected turn carries the mark at the turn and call levels.
             const mark = panelOpen && isSelected && level !== 'session' ? 'sel lvl-sel' : '';
@@ -1268,11 +1296,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     </span>
                   </div>
                 </div>
-                {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
-                {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
-                  <CommandLine key={c.id} c={c} onStop={onStopCommand} />
-                ))}
-                {refusedAfter(ti + 1).map(pendingRow)}
+                {after}
               </React.Fragment>
             );
           })}

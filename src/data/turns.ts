@@ -588,3 +588,14 @@ export function continuityLabel(notes: TurnNotes, turns: { id: string; turnNumbe
   if (notes.continuity === 'resume') return 'resumed';
   return null;
 }
+
+// A turn that was stopped before it started: no turn.started time, or no model
+// call and no tool event. Read from the record's own facts, so it holds after a
+// reload and on another device. A turn that ran, even a little, is not one.
+export function neverStarted(t: Pick<Turn, 'state' | 'stopped' | 'startedAt' | 'startedSeq' | 'modelCalls' | 'detail'>): boolean {
+  if (t.state !== 'stopped' && !t.stopped) return false;
+  if (!t.startedAt && !t.startedSeq) return true;
+  const calls = t.detail ? t.detail.modelCalls.length : t.modelCalls;
+  const tools = t.detail ? t.detail.toolCalls.length : 0;
+  return calls === 0 && tools === 0;
+}

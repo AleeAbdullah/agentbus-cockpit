@@ -6,7 +6,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ConvoColumn, Pending, TOO_LATE } from '../components/ConvoColumn';
-import { createEmptyUsage } from '../data/turns';
+import { createEmptyUsage, neverStarted } from '../data/turns';
 import { ApiTurn, QueueSource } from '../data/jobs';
 import { SavedAgent, SessionDetail } from '../types';
 import { CockpitEvent } from '../types';
@@ -219,6 +219,82 @@ describe('queued turns from the record', () => {
     expect(prompts(r.container)).toEqual(['text of Qp', 'text of Qp2']);
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(getTurnText.mock.calls.filter(([, id]) => id === 'Qp2').length).toBe(1);
+    r.unmount();
+  });
+
+  // A turn the record lists as stopped, as the session's turn list carries it.
+  const turnRow = (id: string, n: number, extra: Record<string, unknown> = {}) =>
+    ({ id, turnNumber: n, sessionId: 'p', startedAt: '', prompt: 'same words', state: 'stopped', stopped: true, modelCalls: 0, agent: 'claude', usage: null, costUsd: null, costComplete: true, ...extra });
+  const withTurns = (list: unknown[]) => ({ ...session, turnsList: list, turns: list.length }) as unknown as SessionDetail;
+  const Col2: React.FC<{ s: SessionDetail; cancel?: (t: string) => Promise<'stopping' | 'not-running'>; queued?: { id: string; prompt?: string }[] }> = ({ s, cancel, queued = [] }) => (
+    <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={SAVED} onSend={async () => undefined} pending={[]} onPending={() => {}} queuedTurns={queued} onCancelQueued={cancel} keyed />
+  );
+
+  it('a turn stopped before it started is read from the record: no start time, or no model call and no tool event', () => {
+    expect(neverStarted(turnRow('a', 1) as never)).toBe(true);
+    expect(neverStarted(turnRow('b', 1, { startedAt: '2026-12-01T07:10:41Z', startedSeq: 9, modelCalls: 0 }) as never)).toBe(true);
+    // It ran: a model call, or a tool event, or it was not stopped.
+    expect(neverStarted(turnRow('c', 1, { startedAt: '2026-12-01T07:10:41Z', startedSeq: 9, modelCalls: 2 }) as never)).toBe(false);
+    expect(neverStarted(turnRow('d', 1, { startedAt: '2026-12-01T07:10:41Z', startedSeq: 9, modelCalls: 0, detail: { modelCalls: [], toolCalls: [{}] } }) as never)).toBe(false);
+    expect(neverStarted(turnRow('e', 1, { state: 'finished', stopped: undefined }) as never)).toBe(false);
+  });
+
+  it('a stopped-before-it-started turn is one quiet line, not a turn card; a stopped turn that ran is still a card', async () => {
+    const s = withTurns([turnRow('t_old', 618), turnRow('t_ran', 619, { startedAt: '2026-12-01T07:00:00Z', startedSeq: 3, modelCalls: 2 })]);
+    const r = await render(<Col2 s={s} />);
+    const quiet = Array.from(r.container.querySelectorAll('.tb-quiet'));
+    expect(quiet.map((q) => q.textContent?.trim())).toEqual(['cancelled before it started']);
+    expect(quiet[0].getAttribute('data-turn')).toBe('t_old');
+    // Only the turn that ran is a card; the cancelled one's text is not shown.
+    expect(Array.from(r.container.querySelectorAll('.tb-h b')).map((b) => b.textContent)).toEqual(['Turn 619']);
+    expect(r.container.textContent).not.toContain('Turn 618');
+    r.unmount();
+  });
+
+  it('Edit of a queued message hides the stopped original: once the list shows it stopped, only the new queued copy shows', async () => {
+    const cancel = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'stopping');
+    const r = await render(<Col2 s={withTurns([])} cancel={cancel} queued={[{ id: 't_old', prompt: 'same words' }]} />);
+    await click(rows(r.container)[0].querySelector('.pend-edit'));
+    await flush();
+    // The record now lists the original as stopped, and the new copy as queued.
+    await act(async () => {
+      r.root.render(<Col2 s={withTurns([turnRow('t_old', 618)])} cancel={cancel} queued={[{ id: 't_new', prompt: 'same words' }]} />);
+    });
+    expect(r.container.querySelectorAll('.tb-quiet').length).toBe(0);
+    expect(r.container.querySelectorAll('.tb-h').length).toBe(0);
+    expect(prompts(r.container)).toEqual(['same words']);
+    r.unmount();
+    // A Cancel (not an Edit) leaves the one quiet line.
+    const r2 = await render(<Col2 s={withTurns([])} cancel={cancel} queued={[{ id: 't_c', prompt: 'drop me' }]} />);
+    await click(rows(r2.container)[0].querySelector('.pend-cancel'));
+    await flush();
+    await act(async () => {
+      r2.root.render(<Col2 s={withTurns([turnRow('t_c', 5)])} cancel={cancel} />);
+    });
+    expect(r2.container.querySelectorAll('.tb-quiet').length).toBe(1);
+    r2.unmount();
+  });
+
+  it('Edit and Cancel on a queued message are the small foot buttons, not browser-sized links', async () => {
+    const r = await render(<Col2 s={withTurns([])} cancel={async () => 'stopping'} queued={[{ id: 't_x', prompt: 'hi' }]} />);
+    const foot = rows(r.container)[0].querySelector('.tb-foot')!;
+    for (const c of ['pend-edit', 'pend-cancel']) expect(foot.querySelector(`.${c}`)!.className).toContain('link-btn');
+    r.unmount();
+  });
+
+  it('a failed message sent after a stopped, never-started turn stays visible with Edit and Dismiss when a later turn appears', async () => {
+    // B failed after stopped turn A (turnsAtSend 1); then turn C arrives.
+    const b: Pending = { key: 'kB', prompt: 'my lost words', turnsAtSend: 1, state: 'failed', error: 'refused' };
+    const Col3: React.FC<{ s: SessionDetail }> = ({ s }) => (
+      <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={SAVED} onSend={async () => undefined} pending={[b]} onPending={() => {}} queuedTurns={[]} keyed />
+    );
+    const a = turnRow('t_a', 1);
+    const c = turnRow('t_c', 2, { startedAt: '2026-12-01T07:00:00Z', startedSeq: 3, modelCalls: 1, state: 'finished', stopped: undefined });
+    const r = await render(<Col3 s={withTurns([a, c])} />);
+    expect(r.container.querySelector('.tb.pending.failed .bubble')?.textContent).toBe('my lost words');
+    expect(r.container.querySelector('.pend-back')).not.toBeNull();
+    expect(r.container.querySelector('.pend-dismiss')).not.toBeNull();
+    // The same with the quiet line hidden (the person's own Edit): still there.
     r.unmount();
   });
 });
