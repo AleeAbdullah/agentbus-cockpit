@@ -1538,6 +1538,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               // Every answer: from the single turn when it has them (no need to
               // open the turn), else from the loaded events.
               answers: text?.replies ?? detail?.answers ?? t.answers,
+              // A "!" line's output: text too, so from the single turn.
+              output: text?.output ?? t.output,
             };
             return detail ? { ...row, detail } : row;
           })

@@ -102,6 +102,8 @@ function turnRow(t: ApiTurn, n: number): Turn {
     origin: turnOrigin(t.origin),
     state: t.state,
     error: turnError((t as { error?: unknown }).error),
+    exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
+    outputBytes: typeof t.output_bytes === 'number' ? t.output_bytes : undefined,
     stopped: t.stopped === true || t.state === 'stopped' || undefined,
     discarded: t.discarded === true || undefined,
     outcome: t.outcome,
@@ -374,7 +376,12 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
     const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
-    return { prompt: extractCleanPrompt(t?.prompt ?? ''), reply: t?.reply || undefined, replies: replies.length ? replies : undefined };
+    return {
+      prompt: extractCleanPrompt(t?.prompt ?? ''),
+      reply: t?.reply || undefined,
+      replies: replies.length ? replies : undefined,
+      output: typeof t?.output === 'string' && t.output !== '' ? t.output : undefined,
+    };
   }
 
   // GET /api/v0/agents: the saved agents, in the order they were made.

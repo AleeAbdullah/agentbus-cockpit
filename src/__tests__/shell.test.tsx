@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// "!" commands. Since AgentBus 0.5 a message that starts with "!" is an
-// ordinary message to the session's agent, which runs the command with its
-// own shell tool. The "!" commands of 0.4 (command.* events) a session may
+// "!" commands. Since AgentBus 0.6.10 a message that starts with "!" runs
+// the rest as a turn of the shell agent in the session (bang.test.tsx covers
+// how it shows). The "!" commands of 0.4 (command.* events) a session may
 // still hold show read-only, as shell entries between the turns. Against a
 // fake client API.
 import { act } from 'react';
@@ -154,7 +154,7 @@ afterEach(() => {
 const state = (el: Element) => el.getAttribute('data-state');
 
 describe('A "!" message', () => {
-  it('is sent to the agent as an ordinary message: Send, no Run, no command route', async () => {
+  it('runs its line as a turn of the shell agent in the session: Send, no Run, no command route', async () => {
     const svc = fakeService({ events: finishedTurn() });
     const r = await mount(svc);
     await type(r, '!ls -la');
@@ -166,7 +166,7 @@ describe('A "!" message', () => {
     expect(svc.reqs.some((q) => q.path.includes('/commands'))).toBe(false);
     const sent = posts(svc, '/api/v0/turns');
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0].body!)).toMatchObject({ session: 's1', prompt: '!ls -la' });
+    expect(JSON.parse(sent[0].body!)).toMatchObject({ session: 's1', agent: 'shell', prompt: 'ls -la' });
     expect(shells(r)).toHaveLength(0);
     r.unmount();
   });

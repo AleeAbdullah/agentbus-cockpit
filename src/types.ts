@@ -130,6 +130,12 @@ export interface Turn {
   state: TurnState;
   // Why the turn failed, in the service's own words, when it says.
   error?: string;
+  // A turn of the shell agent (a "!" line), once it ended: its exit code,
+  // how many bytes it wrote (from the list), and the end of what it wrote
+  // (from the single turn, getTurnText, as the prompt is).
+  exitCode?: number;
+  output?: string;
+  outputBytes?: number;
   // True when the person stopped the turn (POST /api/v0/turns/<id>/stop).
   stopped?: boolean;
   // True when a Discard dropped this turn's file changes (its id was in a
@@ -175,6 +181,8 @@ export interface TurnText {
   prompt: string;
   reply?: string;
   replies?: Answer[];
+  // A turn of the shell agent, once it ended: the end of what its line wrote.
+  output?: string;
 }
 
 // One turn's events, and what the cockpit reads from them.

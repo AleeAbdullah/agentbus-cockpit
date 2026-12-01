@@ -570,7 +570,7 @@ describe('The mode selector', () => {
     await click(mode(dialog, 'copy'));
     expect(note()).toBe('Works in a copy. Your folder changes only when you apply.');
     await click(mode(dialog, 'sandbox'));
-    expect(note()).toBe('Works in a copy, under your Sandbox rules. Your folder changes only when you apply.');
+    expect(note()).toBe('Works in a copy, under your Sandbox rules.');
     // No dash, no Settings path: each reads as one line like Copy's.
     for (const m of ['direct', 'copy', 'sandbox']) {
       await click(mode(dialog, m));

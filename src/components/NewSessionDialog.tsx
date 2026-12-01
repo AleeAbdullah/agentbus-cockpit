@@ -44,7 +44,7 @@ interface NewSessionDialogProps {
 const MODE_NOTE: Record<WorkspaceMode, string> = {
   direct: 'Works in your folder as it is, with no copy to apply.',
   copy: 'Works in a copy. Your folder changes only when you apply.',
-  sandbox: 'Works in a copy, under your Sandbox rules. Your folder changes only when you apply.',
+  sandbox: 'Works in a copy, under your Sandbox rules.',
 };
 
 // A refused typed folder, in plain words. The service's own text is written

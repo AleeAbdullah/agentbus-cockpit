@@ -1,8 +1,9 @@
 import { CockpitEvent, ShellRun, Turn } from '../types';
 
 // The "!" commands of AgentBus 0.4, read-only: a session from before 0.5 may
-// hold their events, and shows them between its turns. 0.5 writes none: a
-// "!" message goes to the agent, which runs it with its own shell tool.
+// hold their events, and shows them between its turns. 0.5 writes none. Since
+// 0.6.10 a "!" message runs as a turn of the shell agent in the session
+// (ConvoColumn, turnCommand), not through these events.
 
 // The four kinds of a command's events, oldest to newest state.
 export const COMMAND_KINDS = ['command.queued', 'command.started', 'command.ran', 'command.failed'];

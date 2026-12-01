@@ -49,6 +49,10 @@ export interface ApiTurn {
   error?: string;
   outcome?: string;
   exit_code?: number;
+  // A turn of the shell agent, once it ended: the end of what its line wrote
+  // (16 KiB; only on GET /api/v0/turns/{id}), and all the bytes it wrote.
+  output?: string;
+  output_bytes?: number;
   usage?: Usage | null;
   cost_usd?: number;
   cost_complete?: boolean;

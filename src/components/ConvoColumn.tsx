@@ -9,8 +9,8 @@ import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/f
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { AskedWork, askedLine, askedReview, askedType, queuedWaitMs } from '../data/askedWork';
-import { commandEnded, shortLine } from '../data/commands';
+import { AskedWork, askedLine, askedReview, askedType, queuedWaitMs, SHELL_HARNESS } from '../data/askedWork';
+import { bangLine, commandEnded, shortLine, turnCommand } from '../data/commands';
 import { PencilIcon, TitleEdit } from './TitleEdit';
 import { SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
@@ -129,8 +129,8 @@ interface ConvoColumnProps {
   // shown at the top of the conversation (the ask approvals card).
   approvals?: React.ReactNode;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
-  // read-only between its turns. A "!" message now goes to the agent like
-  // any other: it runs the command with its own shell tool.
+  // read-only between its turns. A "!" message now runs its line as a turn
+  // of the shell agent in this session, shown as a command.
   commands?: ShellRun[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
@@ -257,9 +257,20 @@ export function selectsText(el: Element): boolean {
 export function currentAgent(turns: Turn[]): string {
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
+    // A "!" line ran on the shell agent: the conversation's agent is the
+    // one before it.
+    if (t.agent === SHELL_HARNESS) continue;
     if (t.agentId || t.agent) return t.agentId ?? t.agent ?? '';
   }
   return '';
+}
+
+// The text Edit puts back in the box for a queued message. A command goes
+// back with its "!": one sent from this page kept it, and one read from the
+// record holds only its line, so it gets it back whatever the line starts
+// with ("!! false" was sent as the line "! false").
+export function editText(p: Pick<Pending, 'prompt' | 'agent' | 'fromRecord'>): string {
+  return p.agent === SHELL_HARNESS && p.fromRecord ? `!${p.prompt}` : p.prompt;
 }
 
 // The person's message from the moment it is sent until its turn arrives.
@@ -787,6 +798,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // and while no agent is saved at all. A session whose turns name no agent
   // (one a run did not start) still sends with none, and the service picks.
   const needsAgent = showPick && nextAgent === '' && (current !== '' || pickList.length === 0);
+  // A "!" line runs on the shell agent, so it needs no agent picked.
+  const waitsForPick = needsAgent && bangLine(draft) === null;
   // Once the session's latest turn ran on the picked agent, or the pick left
   // the list, the pick follows the session again, so a later switch made
   // elsewhere shows here.
@@ -804,16 +817,22 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // conversation keeps no agent of its own (his rule, 2026-11-12). The
   // service reads that agent as it is now; one removed since is refused in
   // the service's words ("pick another"), shown on the message.
+  //
+  // A message that starts with "!" is a command line: the rest runs as a turn
+  // of the shell agent in this session, in its workspace, queued behind its
+  // turns like any message. It needs no agent picked. The message keeps its
+  // "!", so Edit puts it back as it was typed.
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     const prompt = draft;
-    if (!canSend || needsAgent || prompt.trim() === '') return;
+    const line = bangLine(prompt);
+    if (!canSend || prompt.trim() === '' || (line === null && needsAgent)) return;
     const p: Pending = {
       key: messageKey(),
       prompt,
       turnsAtSend: turnCount,
       state: 'sending',
-      agent: nextAgent || undefined,
+      agent: line !== null ? SHELL_HARNESS : nextAgent || undefined,
     };
     setPending((list) => [...list, p]);
     setSendError(null);
@@ -821,7 +840,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     setSentTick((n) => n + 1);
     const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
     try {
-      const started = await onSend!(p.prompt, p.agent, p.key);
+      const started = await onSend!(line ?? p.prompt, p.agent, p.key);
       if (started && started.state === 'queued') set({ state: 'queued', ahead: started.ahead, turn: started.turn, queuedAt: steadyNow() });
       else set({ state: 'accepted', turn: started ? started.turn : undefined });
     } catch (err) {
@@ -861,8 +880,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         setEditedTurns((s) => new Set(s).add(turn));
-        if (p.agent) setPicked(p.agent);
-        setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
+        const text = editText(p);
+        if (p.agent && p.agent !== SHELL_HARNESS) setPicked(p.agent);
+        setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
         inputRef.current?.focus();
       }
     } catch (err) {
@@ -966,9 +986,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 ? p.ahead
                   ? `${STATE.queued} · runs after ${p.ahead === 1 ? 'the running turn' : `${p.ahead} turns`}`
                   : p.queuedAt !== undefined && steadyNow() - p.queuedAt < RUNNER_WAIT_MS
-                    ? `${STATE.waiting} for the agent`
+                    ? `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`
                     : `${STATE.queued} · waiting for a runner`
-                : `${STATE.waiting} for the agent`}
+                : `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`}
           </span>
           {p.state === 'queued' && p.turn && onCancelQueued && (
             <>
@@ -1166,6 +1186,28 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               ) : null,
               calls !== undefined ? <i className="tb-calls">{calls} {calls === 1 ? 'model call' : 'model calls'}</i> : null,
             ].filter((x): x is React.ReactElement => x !== null);
+
+            // A turn of the shell agent (a "!" line) reads as a command: its
+            // line, its state, and once it ended how, with its output.
+            if (turn.agent === SHELL_HARNESS) {
+              return (
+                <React.Fragment key={turn.id}>
+                  {ti > 0 && <div className="tsep" />}
+                  <div
+                    className="cmd-turn"
+                    data-turn={turn.id}
+                    ref={(el) => {
+                      if (el) turnEls.current.set(turn.id, el);
+                      else turnEls.current.delete(turn.id);
+                    }}
+                  >
+                    <CommandLine c={turnCommand(turn)} onStop={onStopAsked} />
+                  </div>
+                  {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                  {refusedAfter(ti + 1).map(pendingRow)}
+                </React.Fragment>
+              );
+            }
 
             return (
               <React.Fragment key={turn.id}>
@@ -1456,7 +1498,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 type="submit"
                 className="go"
                 title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
-                disabled={!canSend || needsAgent || draft.trim() === ''}
+                disabled={!canSend || waitsForPick || draft.trim() === ''}
               >
                 {sendLabel}
               </button>
