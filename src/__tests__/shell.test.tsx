@@ -78,7 +78,7 @@ function apiTurns(events: CockpitEvent[]) {
 
 // settingsCreated: when the settings database was made (GET /api/v0/settings);
 // absent, that route answers 404 as a service before 0.5 does.
-function fakeService(opts: { events: CockpitEvent[]; settingsCreated?: string }) {
+function fakeService(opts: { events: CockpitEvent[]; settingsCreated?: string; row?: Record<string, unknown> }) {
   const reqs: { method: string; path: string; body?: string }[] = [];
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -90,7 +90,7 @@ function fakeService(opts: { events: CockpitEvent[]; settingsCreated?: string })
     const method = init?.method ?? 'GET';
     const p = url.pathname;
     reqs.push({ method, path: p + url.search, body: init?.body as string | undefined });
-    if (p === '/api/v0/sessions') return json({ store: 'st_1', seq, sessions: [row] });
+    if (p === '/api/v0/sessions') return json({ store: 'st_1', seq, sessions: [opts.row ?? row] });
     if (p === '/api/v0/settings' && opts.settingsCreated) return tagged({ version: 1, created: opts.settingsCreated, imported_files: [] });
     if (p === '/api/v0/turns' && method === 'GET') return json({ store: 'st_1', seq, turns: apiTurns(opts.events), next_before: null });
     if (p === '/api/v0/sessions/s1/events') {
@@ -168,6 +168,33 @@ describe('A "!" message', () => {
     expect(sent).toHaveLength(1);
     expect(JSON.parse(sent[0].body!)).toMatchObject({ session: 's1', agent: 'shell', prompt: 'ls -la' });
     expect(shells(r)).toHaveLength(0);
+    r.unmount();
+  });
+
+  // A session the New session dialog made, whose first message was a "!"
+  // line: its only turn ran no model and left no vendor resume id. The
+  // service says resumable (since 0.6.10's fix, from its own record), so the
+  // box takes the next message and sends it to the same session. 0.6.10 sent
+  // resumable false here, and the box said the session could take no more.
+  it('a session whose only turn was a line takes the next message', async () => {
+    const svc = fakeService({
+      events: [
+        ev({ kind: 'session.created', workspace: 'ws_1' }),
+        ev({ kind: 'run.started', turn: 'T1', hold: 'h1', agent: 'shell', continuity: 'none' }),
+        ev({ kind: 'turn.started', turn: 'T1', text: 'ls', agent: 'shell', folder: '/w', continuity: 'none' }),
+        ev({ kind: 'run.ended', turn: 'T1', hold: 'h1', exit_code: 0, output: 'a.txt\n' }),
+      ],
+      row: { ...row, agent: '', turns: 1, title: 'ls' },
+    });
+    const r = await mount(svc);
+    expect(r.container.textContent).not.toContain('cannot take another message');
+    await type(r, 'what ran?');
+    expect(goBtn(r).disabled).toBe(false);
+    await click(goBtn(r));
+    await settle();
+    const sent = posts(svc, '/api/v0/turns');
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0].body!)).toMatchObject({ session: 's1', prompt: 'what ran?' });
     r.unmount();
   });
 
