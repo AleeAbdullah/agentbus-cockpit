@@ -36,8 +36,8 @@ code { font-size: .86em; }
 .col-head { height: 3.75rem; flex: none; display: flex; align-items: baseline; gap: 0.5rem; padding: 1.25rem 0.625rem 0; }
 .col-title { font-size: 1.1875rem; font-weight: 650; }
 .col-sub { font-size: var(--fs-m); color: var(--ink3); }
-.sess { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0.625rem 0.75rem; border-radius: 0.625rem; transition: background .15s; }
-.s-t { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9062rem; font-weight: 600; line-height: 1.3; }
+.sess { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; padding: 0.625rem 0.75rem; border-radius: 0.625rem; transition: background .15s; }
+.s-t { display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; font-size: 0.9062rem; font-weight: 600; line-height: 1.3; }
 .s-p { font-size: var(--fs-xs); color: var(--ink2); }
 .s-m { font-size: var(--fs-s); color: var(--ink3); }
 /* One slot of status icons right after the session name: running dot, Sandbox
@@ -552,8 +552,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* One selection look on both sides: white, 12px corners (0.6rem on this scale), one shadow, no inner bar. */
 /* The selected session card is its header: no grey on hover. */
 .sess.on { cursor: default; }
-#sessions .s-id { display: flex; align-items: center; gap: 0.2rem; margin-left: 1rem; }
-#sessions .s-id code { font-size: var(--fs-xs); color: var(--ink3); }
+#sessions .s-id { display: flex; align-items: center; gap: 0.2rem; margin-left: 1rem; min-width: 0; max-width: 100%; }
+#sessions .s-id code { font-size: var(--fs-xs); color: var(--ink3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sessions .s-t { align-items: baseline; }
 #sessions .s-t .live { transform: translateY(-1px); }
 
@@ -642,7 +642,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .tb-foot .tb-live .live-text { overflow: visible; }
 #sessions .s-live { display: block; overflow: hidden; }
 #sessions .s-live .live-line { font-size: var(--fs-s); }
-#sessions .s-tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#sessions .s-tt { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sessions .s-cost { margin-left: auto; font-family: var(--mono); font-size: var(--fs-s); color: var(--ink2); font-weight: 500; flex: none; }
 
 /* The strip's cost: the last call's "+$0.04" fades in 1.5 s. */
@@ -710,7 +710,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* ---------- rename ---------- */
 /* Every row keeps its height, so a long list scrolls rather than squeezes. */
 #sessions .colbody > *, #agents .colbody > * { flex: none; }
-.sess-row { position: relative; }
+.sess-row { position: relative; min-width: 0; max-width: 100%; }
 .sess-row .s-t { padding-right: 1.25rem; }
 .s-rename, .c-rename { width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border: 0; border-radius: 0.375rem; background: transparent; color: var(--ink3); cursor: pointer; flex: none; }
 /* The rename pencil: quiet (ink3), the same on the card and in the header.
