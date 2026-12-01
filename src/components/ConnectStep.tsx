@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectView, SubscriptionList } from '../types';
-import { harnessName, PRODUCT } from '../words';
+import { harnessName, PRODUCT, SESSION, Sessions } from '../words';
 import { Button, buttonClass } from './Controls';
+import { HintIcon } from './Icons';
 import { Notice } from './Notice';
 
 // The Connect step of a subscription, in an agent's form and in Settings:
@@ -62,7 +63,12 @@ export const CardHead: React.FC<{ name: string; ok: boolean; state: string; deta
 
 export type ConnectPhase = 'not-connected' | 'connecting' | 'connected' | 'failed';
 
-export const ConnectStep: React.FC<{ harness: string; api: SubscriptionApi }> = ({ harness, api }) => {
+export const ConnectStep: React.FC<{
+  harness: string;
+  api: SubscriptionApi;
+  inForm?: boolean;
+  noAgentYet?: boolean;
+}> = ({ harness, api, inForm, noAgentYet }) => {
   const [list, setList] = useState<SubscriptionList | null | undefined>(undefined);
   const [listError, setListError] = useState<string | null>(null);
   // The connect started here, or one found running on open.
@@ -310,6 +316,7 @@ export const ConnectStep: React.FC<{ harness: string; api: SubscriptionApi }> = 
   const closed = sending || sent;
 
   return (
+    <>
     <div className="connect-step" data-harness={harness} data-phase={phase}>
       <CardHead
         name={harnessName(harness)}
@@ -377,5 +384,14 @@ export const ConnectStep: React.FC<{ harness: string; api: SubscriptionApi }> = 
       )}
       {listError && <Notice kind="error">{listError}</Notice>}
     </div>
+    {connected && phase === 'connected' && (
+      <Notice kind="hint" className="cs-next" role="status">
+        <HintIcon />
+        {noAgentYet && !inForm
+          ? `Next: add an agent that uses this sign-in, then start a ${SESSION}.`
+          : <>Next: {inForm ? 'save the agent, then ' : ''}start a {SESSION} in a folder with + New in {Sessions}.</>}
+      </Notice>
+    )}
+    </>
   );
 };

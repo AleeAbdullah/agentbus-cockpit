@@ -1,6 +1,6 @@
 import React from 'react';
 import { WorkspaceMode } from '../types';
-import { Check, ChevronDown, ChevronRight, Copy, FileDiff, Lock, Plus, ShieldCheck, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileDiff, Lock, Plus, ShieldCheck, X } from 'lucide-react';
 
 // The cockpit's icons, from Lucide (thin-stroke, ISC), re-exported under the
 // cockpit's own names so callers do not change. Sizes match the hand-drawn
@@ -9,6 +9,8 @@ import { Check, ChevronDown, ChevronRight, Copy, FileDiff, Lock, Plus, ShieldChe
 export const ChevIcon: React.FC = () => <ChevronRight size={12} strokeWidth={2} aria-hidden="true" />;
 
 export const DownIcon: React.FC = () => <ChevronDown size={12} strokeWidth={2} aria-hidden="true" />;
+
+export const HintIcon: React.FC = () => <CircleAlert size={14} strokeWidth={2} aria-hidden="true" />;
 
 export const PlusIcon: React.FC = () => <Plus size={12} strokeWidth={2} aria-hidden="true" />;
 

@@ -352,7 +352,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 </span>
               </div>
               {subscriptions && form.access === "subscription" && form.harness && (
-                <ConnectStep key={form.harness} harness={form.harness} api={subscriptions} />
+                <ConnectStep key={form.harness} harness={form.harness} api={subscriptions} inForm />
               )}
               {subscriptions && openRouter && <OpenRouterKey api={subscriptions} />}
               {subscriptions && apiKey && access?.key_name && (

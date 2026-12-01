@@ -10,6 +10,8 @@ import { RunnersPage } from './components/RunnersPage';
 import { RUNNERS_PAGE_POLL_MS, useRunners } from './components/RunnersList';
 import { usePage } from './page';
 import { Loading } from './components/Notice';
+import { NextStep as NextStepHint } from './components/NextStep';
+import { nextStep } from './data/nextStep';
 import { PRODUCT, SESSION, Sessions, SESSIONS } from './words';
 import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
@@ -962,6 +964,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   );
   const loadSaved = useCallback(() => dataSource.listAgents!(), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
+  
+  const firstStep =
+    canStart && allSessions
+      ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length)
+      : null;
   // The Connect step of a subscription agent and the Subscriptions part of
   // Settings, where control keeps the person's own subscriptions: every
   // turn uses them.
@@ -1002,7 +1009,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    if (!dataSource.listAgents || agentsDialog !== null || page !== 'cockpit') return;
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1754,6 +1761,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         disconnectLabel={disconnectLabel}
         subscriptions={subscriptionApi}
         atSubscriptions={settingsAtSubs}
+        noAgentYet={canKeepAgents && savedAgents?.length === 0}
       />
     );
   }
@@ -1926,15 +1934,27 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             <div className="colhead-title">{allSessions.length === 0 ? `No ${SESSIONS} yet` : `No ${SESSION} selected`}</div>
           </header>
           <div id="c-msgs" className="colbody c-empty">
-            <p className="empty">
-              {allSessions.length === 0
-                ? canStart
-                  ? savedAgents?.length === 0
-                    ? `First add an agent with New in the Agents column. Then start a ${SESSION}.`
-                    : `Start one with New in the ${Sessions} column.`
-                  : `${Sessions} show here when an agent runs through ${PRODUCT}.`
-                : `Pick a ${SESSION} from the list.`}
-            </p>
+            {firstStep ? (
+              <NextStepHint
+                step={firstStep}
+                onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
+                onConnect={
+                  canKeepAgents
+                    ? (id) => {
+                        const agent = savedAgents?.find((x) => x.id === id);
+                        if (agent) setAgentsDialog({ edit: agent });
+                      }
+                    : undefined
+                }
+                onNewSession={(agent) => setNewSession({ agent })}
+              />
+            ) : (
+              <p className="empty">
+                {allSessions.length === 0
+                  ? `${Sessions} show here when an agent runs through ${PRODUCT}.`
+                  : `Pick a ${SESSION} from the list.`}
+              </p>
+            )}
           </div>
         </main>
       )}

@@ -104,9 +104,41 @@ describe('ConnectStep', () => {
       expect(container.querySelector('.cs-status')?.textContent).toBe('connected');
       expect(container.querySelector('.cs-until')?.textContent).toBe(done);
       expect(container.querySelector('.cs-connect')?.textContent).toBe('Connect again');
+      expect(container.querySelector('.cs-next')?.textContent).toBe('Next: start a session in a folder with + New in Sessions.');
+      expect(container.querySelector('.cs-next')?.className).toContain('form-hint');
       noLogin(container, link);
     });
   }
+
+  it('says to add an agent, not to press New, when a Settings connect finds no saved agent', async () => {
+    const api = fakeApi();
+    api.connect = vi.fn(async () => ({ harness: 'claude', state: 'connected' as const, output: [], paste: false }));
+    const { container } = await render(<ConnectStep harness="claude" api={api} noAgentYet />);
+    await flush();
+    await click(container.querySelector('.cs-connect'));
+    await flush();
+    const hint = container.querySelector('.cs-next')?.textContent ?? '';
+    expect(hint).toBe('Next: add an agent that uses this sign-in, then start a session.');
+    expect(hint).not.toContain('+ New');
+  });
+
+  it('keeps the save-the-agent wording in the agent form even with no agent saved', async () => {
+    const api = fakeApi();
+    api.connect = vi.fn(async () => ({ harness: 'claude', state: 'connected' as const, output: [], paste: false }));
+    const { container } = await render(<ConnectStep harness="claude" api={api} inForm noAgentYet />);
+    await flush();
+    await click(container.querySelector('.cs-connect'));
+    await flush();
+    expect(container.querySelector('.cs-next')?.textContent).toBe('Next: save the agent, then start a session in a folder with + New in Sessions.');
+  });
+
+  it('does not say what is next for a sign-in that was already kept', async () => {
+    const api = { ...fakeApi(), list: vi.fn(async () => ({ subscriptions: [{ harness: 'claude', connected: true, expired: false }] })) };
+    const { container } = await render(<ConnectStep harness="claude" api={api} />);
+    await flush();
+    expect(phase(container)).toBe('connected');
+    expect(container.querySelector('.cs-next')).toBeNull();
+  });
 
   it('shows nothing where the service connects no subscriptions', async () => {
     const api = { ...fakeApi(), list: vi.fn(async () => null) };

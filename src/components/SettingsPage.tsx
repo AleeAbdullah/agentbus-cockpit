@@ -55,6 +55,8 @@ interface SettingsPageProps {
   // Open on Subscriptions rather than the first part: an agent's sign-in dot
   // brings the person here to connect.
   atSubscriptions?: boolean;
+  // No agent is saved yet: the connect hint says to add one, not to press New.
+  noAgentYet?: boolean;
 }
 
 interface Loaded {
@@ -254,7 +256,7 @@ function valueOf(c: Control, d: string | boolean): { v: unknown } | { error: str
 const json = (p: Policy) => JSON.stringify(p, null, 2);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onRunners, onSettings, runnersOnline, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, subscriptions, atSubscriptions }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onRunners, onSettings, runnersOnline, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, subscriptions, atSubscriptions, noAgentYet }) => {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The drafts, reset from what was read.
@@ -679,7 +681,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head("Subscriptions")}
         <div className="colbody pg-body">
-          <SubscriptionsPart api={subscriptions} />
+          <SubscriptionsPart api={subscriptions} noAgentYet={noAgentYet} />
         </div>
       </>
     );
@@ -856,7 +858,7 @@ function flatKeys(v: unknown, at = ""): [string, string][] {
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 // SubscriptionsPart is one Connect step per subscription control can keep.
-const SubscriptionsPart: React.FC<{ api: SubscriptionApi }> = ({ api }) => {
+const SubscriptionsPart: React.FC<{ api: SubscriptionApi; noAgentYet?: boolean }> = ({ api, noAgentYet }) => {
   const [list, setList] = useState<SubscriptionList | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   // Read again after a failed read.
@@ -887,7 +889,7 @@ const SubscriptionsPart: React.FC<{ api: SubscriptionApi }> = ({ api }) => {
   return (
     <div className="subs-list">
       {list.subscriptions.map((s) => (
-        <ConnectStep key={s.harness} harness={s.harness} api={api} />
+        <ConnectStep key={s.harness} harness={s.harness} api={api} noAgentYet={noAgentYet} />
       ))}
       {/* OpenRouter has its own card; its api_keys entry is shown there, not
           again by the vendor-key loop below. */}

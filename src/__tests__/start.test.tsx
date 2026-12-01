@@ -501,8 +501,7 @@ describe('New session', () => {
     // The line names the button as it reads on screen.
     expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
-    // The chat names the same button, as it reads on screen.
-    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('Start one with New in the Sessions column.');
+    expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick a folder and send a first message.');
     r.unmount();
   });
 
@@ -512,9 +511,10 @@ describe('New session', () => {
     expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
     // No New button here, so the column does not name it: it gives the first step.
     expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
-    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('First add an agent with New in the Agents column. Then start a session.');
     // The line names the Agents column's button as it reads on screen.
     expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');
+    expect(r.container.querySelector('#convo .next-step')!.textContent).toContain('Add your first agent, then connect it to start a session.');
+    expect(r.container.querySelector('#convo .next-step-go')!.textContent).toBe('Add agent');
     r.unmount();
   });
 });
