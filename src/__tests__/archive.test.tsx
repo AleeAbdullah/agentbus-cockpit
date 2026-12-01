@@ -153,6 +153,8 @@ describe('Export', () => {
     await click(link());
     expect(link().textContent).toBe('Exporting… 0 events');
     expect(link().disabled).toBe(true);
+    await act(async () => progress!(1));
+    expect(link().textContent).toBe('Exporting… 1 event');
     await act(async () => progress!(2000));
     expect(link().textContent).toBe('Exporting… 2,000 events');
     await click(cancel());

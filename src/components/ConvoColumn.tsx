@@ -1087,7 +1087,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     disabled={exporting}
                     onClick={doExport}
                   >
-                    {exporting ? `Exporting… ${exported.toLocaleString('en-US')} events` : 'Export'}
+                    {exporting ? `Exporting… ${exported.toLocaleString('en-US')} ${exported === 1 ? 'event' : 'events'}` : 'Export'}
                   </Button>
                 )}
                 {exporting && (
