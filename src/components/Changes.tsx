@@ -425,6 +425,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
         setDiscardError(stalledWords('discard', at));
       } else {
         setConfirming(false);
+        noteEventRef.current();
         // The turns whose changes went, from the outcome of this discard.
         onDiscarded?.(o.dropped_turns ?? []);
         endedRef.current?.();
@@ -455,6 +456,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
         // The folder is merged in: take a fresh preview, which now shows the
         // session's work against the folder as it is, with no conflicts.
         setUpdateMsg(updatedMsg);
+        noteEventRef.current();
         (refreshRef.current ?? endedRef.current)?.();
       } else if (o.state === 'conflict') {
         // Said in the warning at the top; the way forward is Merge.
@@ -500,6 +502,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
       if (o.state === 'merged' || o.state === 'updated' || o.updated) {
         markCalled();
         if (o.state !== 'merged') setUpdateMsg(updatedMsg);
+        noteEventRef.current();
         (refreshRef.current ?? endedRef.current)?.();
       } else if (o.state === 'conflict') {
         // Markers could not show some files (unmergeable): error says so.
@@ -522,7 +525,32 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // Refresh, whatever the last apply was.
   const applied =
     state?.state === 'applied' && !preview?.stale && (!preview || !preview.unapplied || preview.turn === asked!.turn);
-  const refused = state && (state.state === 'refused' || state.state === 'failed') ? state : null;
+  // A refusal is of the workspace as it was, and is past as soon as the panel
+  // holds a preview read after the refusal (the record's times) and either
+  //  - that preview has nothing to apply (a Discard, or an apply elsewhere, left
+  //    nothing), or
+  //  - the workspace had an event after the refusal: a Discard or an Update
+  //    that succeeded here, a Refresh the person pressed, or a new turn (the
+  //    preview now names another turn than the one refused).
+  // The preview the refusal itself asks for (same turn, files still there, no
+  // event since) does not end it: it is the news. The panel's own events need
+  // a preview different from the one it held when they happened.
+  const refusedState = state && (state.state === 'refused' || state.state === 'failed') ? state : null;
+  const refusalKey = refusedState ? `${refusedState.event ?? ''}|${refusedState.time ?? ''}` : '';
+  const takenAt = preview?.previewed_at;
+  const [eventAfter, setEventAfter] = useState<{ key: string; held: unknown } | null>(null);
+  const heldNow = useRef<unknown>(null);
+  heldNow.current = previewKey;
+  const noteEvent = () => setEventAfter({ key: refusalKey, held: heldNow.current });
+  const noteEventRef = useRef(noteEvent);
+  noteEventRef.current = noteEvent;
+  const readAfter = !!refusedState?.time && !!takenAt && Date.parse(takenAt) > Date.parse(refusedState.time);
+  const refusalPast =
+    readAfter &&
+    (!preview!.unapplied ||
+      (!!asked?.turn && !!preview!.turn && preview!.turn !== asked.turn) ||
+      (!!eventAfter && eventAfter.key === refusalKey && eventAfter.held !== previewKey));
+  const refused = refusalPast ? null : refusedState;
   // The copy is too big to track: no count, no files, no apply.
   const tooBig = refusedTooBig(error) || refusedTooBig(refused?.error);
   // Each file an apply would refuse, by path.
@@ -591,7 +619,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                       {onRefresh && (
                         <>
                           {' · '}
-                          <Button kind="link" small onClick={onRefresh}>
+                          <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
                             Refresh
                           </Button>
                         </>

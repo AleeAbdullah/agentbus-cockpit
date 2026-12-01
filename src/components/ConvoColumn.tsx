@@ -57,6 +57,11 @@ interface ConvoColumnProps {
   // switch to another session and back. Absent: kept here.
   pending?: Pending[];
   onPending?: (update: PendingUpdate) => void;
+  // The session's turns the record lists as queued (GET /api/v0/turns lists
+  // them first), whoever asked for them: another agent, a delivered result,
+  // another browser. Shown with the browser's own just-sent messages, once each:
+  // a message whose turn (or key) the record lists is the record's.
+  queuedTurns?: QueuedRow[];
   // The saved agents. With onSend, a picker beside Send: any message may go
   // to any of them. Each turn's header names the agent that ran it.
   agents?: SavedAgent[];
@@ -269,6 +274,12 @@ export interface Pending {
   error?: string;
   // What it was sent with: the agent it named, if any.
   agent?: string;
+  // A turn only the record lists (another agent's, a delivered result, another
+  // browser's): not this browser's message.
+  fromRecord?: boolean;
+  // A turn only the record lists, whose prompt has not been read yet: Cancel
+  // works, Edit waits for the text.
+  promptLoading?: boolean;
   // A Cancel or Edit of it while queued is on its way.
   cancelling?: 'cancel' | 'edit';
   // Why a Cancel or Edit did not take, in plain words or the API's.
@@ -321,6 +332,16 @@ const WaitStop: React.FC<{ onStop: () => Promise<'stopping' | 'not-running'> }> 
 
 // A queued message whose Cancel came after its turn started.
 export const TOO_LATE = 'It had already started, so it was not cancelled.';
+
+// One queued turn as the record lists it. prompt is read from the turn when
+// the list has none (it carries facts only).
+export interface QueuedRow {
+  id: string;
+  key?: string;
+  agent?: string;
+  ahead?: number;
+  prompt?: string;
+}
 
 // An update of a session's pending messages.
 export type PendingUpdate = (list: Pending[]) => Pending[];
@@ -394,6 +415,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   keyed,
   pending: keptPending,
   onPending,
+  queuedTurns,
   onRename,
   applyBar,
   approvals,
@@ -569,6 +591,44 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const pending = keptPending ?? localPending;
   const setPending = onPending ?? setLocalPending;
   const [sendError, setSendError] = useState<string | null>(null);
+  // The record's queued turns, as pending rows. The browser's own message for
+  // a turn shows at once and is the same row as the record's turn: it keeps
+  // its place and takes the record's place in line. Cancel and Edit state of
+  // a row that is only the record's is kept here, by turn.
+  const [recordUi, setRecordUi] = useState<Record<string, { cancelling?: 'cancel' | 'edit'; cancelError?: string; gone?: boolean }>>({});
+  const recordRows: Pending[] = [];
+  const ownTurn = new Set(pending.flatMap((p) => (p.turn ? [p.turn] : [])));
+  const ownKey = new Set(pending.map((p) => p.key));
+  for (const q of queuedTurns ?? []) {
+    if (ownTurn.has(q.id) || (q.key && ownKey.has(q.key)) || session.turnsList.some((t) => t.id === q.id) || recordUi[q.id]?.gone) continue;
+    recordRows.push({
+      key: `turn:${q.id}`,
+      prompt: q.prompt ?? '',
+      promptLoading: q.prompt === undefined,
+      turnsAtSend: session.turnsList.length,
+      state: 'queued',
+      ahead: q.ahead,
+      turn: q.id,
+      agent: q.agent,
+      fromRecord: true,
+      cancelling: recordUi[q.id]?.cancelling,
+      cancelError: recordUi[q.id]?.cancelError,
+    });
+  }
+  const aheadOf = new Map((queuedTurns ?? []).map((q) => [q.id, q.ahead]));
+  // A message the browser marked failed (the service took it but its answer
+  // did not come back) that the record lists as queued by its key is that
+  // queued turn: it shows as queued, with the turn's id and place in line,
+  // and keeps its own prompt. Cancel works on it; sending it again would not.
+  const queuedByKey = new Map((queuedTurns ?? []).flatMap((q) => (q.key ? [[q.key, q] as const] : [])));
+  const shownPending = [
+    ...pending.map((p): Pending => {
+      const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
+      if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'queued', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
+      return p.state === 'queued' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
+    }),
+    ...recordRows,
+  ];
 
   // A pending copy goes once its turn is listed: the turn that carries its
   // key, or, from a source that keeps no keys, any turn newer than the send.
@@ -599,7 +659,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     anyRunning ||
       (asked ?? []).length > 0 ||
       (agentCommands ?? []).some((c) => c.state === 'running') ||
-      pending.some((p) => p.state === 'queued' && !p.ahead)
+      shownPending.some((p) => p.state === 'queued' && !p.ahead)
   );
 
   const lastTurn = session.turnsList[turnCount - 1];
@@ -663,7 +723,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   // A message sent while a turn runs is queued behind it, so a running turn
   // never blocks Send. Only a session the service cannot continue does.
-  const active = pending.filter((p) => p.state !== 'failed').length;
+  const active = shownPending.filter((p) => p.state !== 'failed').length;
   const turnRunning = active > 0 || lastState === 'running' || !!open;
   const why = !turnRunning && !resumable ? cannotContinue(session.turnsList) : null;
   const canSend = !!onSend && why === null;
@@ -760,7 +820,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // not stopped: its message stays, and says so.
   const withdraw = async (p: Pending, how: 'cancel' | 'edit') => {
     if (!onCancelQueued || !p.turn || p.cancelling) return;
-    const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
+    if (how === 'edit' && p.promptLoading) return;
+    const turn = p.turn;
+    const set = (patch: Partial<Pending>) =>
+      p.fromRecord
+        ? setRecordUi((m) => ({ ...m, [turn]: { ...m[turn], cancelling: patch.cancelling, cancelError: patch.cancelError } }))
+        : setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
     set({ cancelling: how, cancelError: undefined });
     try {
       const r = await onCancelQueued(p.turn);
@@ -768,7 +833,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         set({ cancelling: undefined, cancelError: TOO_LATE });
         return;
       }
-      setPending((list) => list.filter((x) => x.key !== p.key));
+      if (p.fromRecord) setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
+      else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         if (p.agent) setPicked(p.agent);
         setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
@@ -852,7 +918,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const pendingRow = (p: Pending) => (
     <div key={p.key} className={`tb pending${p.state === 'queued' ? ' queued' : ''}${p.state === 'failed' ? ' failed' : ''}`} data-key={p.key}>
       <div className="m-user">
-        <div className="bubble prog">{p.prompt}</div>
+        <div className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
       </div>
       {p.state === 'failed' ? (
         <div className="tb-foot">
@@ -881,7 +947,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           </span>
           {p.state === 'queued' && p.turn && onCancelQueued && (
             <>
-              <Button kind="link" className="pend-edit" disabled={!!p.cancelling} onClick={() => withdraw(p, 'edit')}>
+              <Button kind="link" className="pend-edit" disabled={!!p.cancelling || !!p.promptLoading} onClick={() => withdraw(p, 'edit')}>
                 {p.cancelling === 'edit' ? 'Editing…' : 'Edit'}
               </Button>
               <Button kind="link" className="pend-cancel" disabled={!!p.cancelling} onClick={() => withdraw(p, 'cancel')}>
@@ -900,7 +966,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   );
   // A refused message stays where it was sent: after the turns there were
   // then, so it never sits below a later turn. Other messages are last.
-  const refusedAfter = (n: number) => pending.filter((p) => p.state === 'failed' && p.turnsAtSend === n && n < turnCount);
+  const refusedAfter = (n: number) => shownPending.filter((p) => p.state === 'failed' && p.turnsAtSend === n && n < turnCount);
 
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
@@ -1189,7 +1255,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             .map((c) => (
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
-          {pending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
+          {shownPending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
         </div>
       </div>
 

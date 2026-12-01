@@ -294,6 +294,106 @@ describe('The apply preview', () => {
     r.unmount();
   });
 
+  describe('a refusal is past once the record shows the workspace read again after it', () => {
+    const REFUSED_AT = '2026-12-01T10:00:00Z';
+    const refusal: ApplyState = {
+      state: 'refused',
+      event: 'ev_ref',
+      time: REFUSED_AT,
+      error: 'apply refused: 1 file(s) in your folder changed since the checkpoint: a.txt',
+      conflicts: [{ path: 'a.txt', why: 'changed in your folder since the checkpoint' }],
+    };
+    const taken = (at: string, over: Partial<ApplyPreview> = {}): ApplyPreview => ({ ...preview, previewed_at: at, ...over });
+    // The panel, its refusal shown, as the app drives it: the preview prop is replaced by each read.
+    const setup = async (p0: ApplyPreview) => {
+      const { queue, readOutcome } = actions();
+      const apply = vi.fn(async () => queue(refusal) as ApplyState);
+      const discard = vi.fn(async () => ({ state: 'queued', event: 'ev_disc' }) as DiscardState);
+      const readOutcomeAll = vi.fn(async (event: string): Promise<WorkspaceOutcome> => (event === 'ev_disc' ? { state: 'discarded' } : readOutcome(event)));
+      const props = { apply, readOutcome: readOutcomeAll, discard, onDiscarded: vi.fn(), onApplyEnded: vi.fn(), onRefresh: vi.fn() };
+      const r = await render(<ApplyPanel preview={p0} {...props} />);
+      await click(button(r.container, 'Apply'));
+      await flush();
+      const shown = () => !!r.container.querySelector('.ap-refused, .form-error');
+      const give = async (p: ApplyPreview) => {
+        await act(async () => {
+          r.root.render(<ApplyPanel preview={p} {...props} />);
+        });
+        await flush();
+      };
+      return { r, shown, give };
+    };
+
+    it('stays through the re-read the refusal itself asks for, and goes when a later read shows the workspace changed', async () => {
+      const { r, shown, give } = await setup(taken('2026-12-01T09:00:00Z'));
+      expect(shown()).toBe(true);
+      // The re-read after the refusal (taken after it): the refusal is still the news.
+      await give(taken('2026-12-01T10:00:05Z'));
+      expect(shown()).toBe(true);
+      // A Discard, an Update, a new turn or a Refresh each end in a later read.
+      await give(taken('2026-12-01T10:05:00Z', { unapplied: false, files: [], count: 0, turn: undefined }));
+      expect(shown()).toBe(false);
+      expect(r.container.querySelector('.ap-refused')).toBeNull();
+      expect(r.container.textContent).not.toContain('apply refused');
+      r.unmount();
+    });
+
+    it('a later read with the same files and no event since does not end it; a Refresh the person pressed does', async () => {
+      const { r, shown, give } = await setup(taken('2026-12-01T09:00:00Z'));
+      await give(taken('2026-12-01T10:00:05Z'));
+      await give(taken('2026-12-01T10:30:00Z'));
+      expect(shown()).toBe(true);
+      await click(button(r.container, 'Refresh'));
+      await flush();
+      // The Refresh is read: a preview other than the one held then.
+      await give(taken('2026-12-01T10:31:00Z'));
+      expect(shown()).toBe(false);
+      r.unmount();
+    });
+
+    it('a new turn (the preview names another turn than the refused one) ends it', async () => {
+      const { r, shown, give } = await setup(taken('2026-12-01T09:00:00Z'));
+      await give(taken('2026-12-01T10:00:05Z'));
+      expect(shown()).toBe(true);
+      await give(taken('2026-12-01T10:20:00Z', { turn: 'T2' }));
+      expect(shown()).toBe(false);
+      r.unmount();
+    });
+
+    it('after a Discard: the re-read of the refusal was not newer than it, and the Discard’s read is the first newer one', async () => {
+      // CodeRabbit's case. The refusal's own re-read is not newer than it, so
+      // the Discard's preview was the first newer one and used to become the baseline.
+      const { r, shown, give } = await setup(taken('2026-12-01T09:00:00Z'));
+      await give(taken('2026-12-01T09:59:00Z'));
+      expect(shown()).toBe(true);
+      await click(button(r.container, 'Discard'));
+      await click(r.container.querySelector('.ap-discard-go'));
+      await flush();
+      await give(taken('2026-12-01T10:05:00Z', { unapplied: false, files: [], count: 0, turn: undefined }));
+      expect(shown()).toBe(false);
+      expect(r.container.textContent).not.toContain('apply refused');
+      r.unmount();
+    });
+
+    it('a read the record took before the refusal does not take it away, and a refusal with no time stays', async () => {
+      const { r, shown, give } = await setup(taken('2026-12-01T09:00:00Z'));
+      await give(taken('2026-12-01T09:30:00Z'));
+      expect(shown()).toBe(true);
+      r.unmount();
+      const { queue, readOutcome } = actions();
+      const apply = vi.fn(async () => queue({ ...refusal, time: undefined }) as ApplyState);
+      const r2 = await render(<ApplyPanel preview={taken('2026-12-01T09:00:00Z')} apply={apply} readOutcome={readOutcome} />);
+      await click(button(r2.container, 'Apply'));
+      await flush();
+      await act(async () => {
+        r2.root.render(<ApplyPanel preview={taken('2026-12-01T11:00:00Z')} apply={apply} readOutcome={readOutcome} />);
+      });
+      await flush();
+      expect(r2.container.querySelector('.form-error')).not.toBeNull();
+      r2.unmount();
+    });
+  });
+
   it('an apply still queued follows its own event on the outcome route until it ends', async () => {
     let ended = false;
     const readOutcome = vi.fn(async (_event: string): Promise<WorkspaceOutcome> => (ended ? { state: 'applied' } : { state: 'queued' }));

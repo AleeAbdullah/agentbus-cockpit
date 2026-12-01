@@ -473,6 +473,8 @@ export interface ApplyState {
   // none, queued, running, applied, refused or failed.
   state: string;
   event?: string;
+  // When the record wrote the outcome (a refusal's time).
+  time?: string;
   // The turn the apply was asked for. An apply makes the folder as the
   // session was at that turn: every turn not yet applied, up to it. With
   // already, the turn whose apply covered this one.

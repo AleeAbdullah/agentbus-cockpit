@@ -17,6 +17,8 @@ export interface WorkspaceOutcome {
   // The record's event kind that ended it, when the route names it.
   kind?: string;
   event?: string;
+  // When the record wrote this outcome (the event's own time).
+  time?: string;
   error?: string;
   already?: boolean;
   turn?: string;
@@ -79,6 +81,7 @@ export function readOutcome(raw: unknown): WorkspaceOutcome {
   const out: WorkspaceOutcome = { state: state ?? 'queued' };
   if (kind) out.kind = kind;
   if (typeof flat.event === 'string') out.event = flat.event;
+  if (typeof flat.time === 'string') out.time = flat.time;
   if (typeof flat.error === 'string' && flat.error) out.error = flat.error;
   if (typeof flat.why === 'string' && flat.why && !out.error) out.error = flat.why;
   if (flat.already === true) out.already = true;

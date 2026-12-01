@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, ConvoColumn, currentAgent, messageKey, Pending, PendingUpdate } from './components/ConvoColumn';
+import { agentNameOf, ConvoColumn, currentAgent, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -232,6 +232,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // While switching, it stays the previous session until the new one's turns
   // arrive.
   const [shown, setShown] = useState<Shown | null>(null);
+  // The one owner of "the session on screen": the conversation shown, which
+  // stays the previous session while a new selection loads. Everything that
+  // belongs to the conversation (its rows, their prompt reads, Cancel and
+  // Edit, the panel) follows this id, never the selection.
+  const shownId = shown?.session.id ?? null;
   // Each loaded turn's data revision, by turn id: bumped when a streamed event
   // changes what the turn's Changes and Context tabs would read. Those tabs
   // depend on it, so they re-read on the turn's live events.
@@ -368,6 +373,30 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return out;
   }, [allSessions, queueView]);
   const taskOfWorkspace = useMemo(() => workspaceTasks(allSessions ?? []), [allSessions]);
+  // The shown session's queued turns, from the turn list already read every
+  // POLL_MS (queued ones come first): whoever asked for them. The list carries
+  // no prompt, so each turn's text is read once, as any turn's text is.
+  const [queuedTexts, setQueuedTexts] = useState<Record<string, string>>({});
+  const queuedAsked = (queueView && shownId ? queueView.ofSession(shownId) : []).filter((t) => t.state === 'queued');
+  const queuedIds = queuedAsked.map((t) => t.id).join(',');
+  const queuedRead = useRef<Set<string>>(new Set());
+  // The effect also runs on every refresh of the queue (queueView is new on
+  // each poll), so a read that failed is tried again on the next one; a read
+  // that worked is kept and not asked for twice.
+  useEffect(() => {
+    if (!dataSource.getTurnText || !shownId || queuedIds === '') return;
+    for (const id of queuedIds.split(',')) {
+      if (queuedRead.current.has(id)) continue;
+      queuedRead.current.add(id);
+      dataSource.getTurnText(shownId, id).then(
+        (t) => setQueuedTexts((m) => ({ ...m, [id]: t.prompt })),
+        () => queuedRead.current.delete(id)
+      );
+    }
+  }, [dataSource, shownId, queuedIds, queueView]);
+  const queuedRows: QueuedRow[] | undefined = queueView
+    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, prompt: queuedTexts[t.id] }))
+    : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
   // Overview views (the queue) name a turn by this session fact, not by its
@@ -1268,7 +1297,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Everything the conversation and the panel show comes from the session on
   // screen. While switching, that is still the previous session until the
   // new one's turns load, so never the newly selected row.
-  const shownId = shown?.session.id ?? null;
   const shownRow = shownId === null ? undefined : allSessions?.find((s) => s.id === shownId);
   // Each session's "!" commands from before AgentBus 0.5, oldest first, read
   // when the session is shown. 0.5 writes none: a "!" message goes to the
@@ -1855,6 +1883,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}
+          queuedTurns={queuedRows}
           onNearTurns={dataSource.getTurnText ? (ids: string[]) => loadNear(sessionView.id, ids) : undefined}
           onPending={onPending}
           onStop={stopTurn}

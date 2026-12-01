@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+// The conversation shows the session's queued turns from the record (the turn
+// list, queued first), whoever asked for them, merged with the browser's own
+// just-sent messages by turn id, with Edit and Cancel on each.
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { ConvoColumn, Pending, TOO_LATE } from '../components/ConvoColumn';
+import { createEmptyUsage } from '../data/turns';
+import { ApiTurn, QueueSource } from '../data/jobs';
+import { SavedAgent, SessionDetail } from '../types';
+import { CockpitEvent } from '../types';
+import { click, ev, flush, liveReplay, render, shownSession } from './helpers';
+
+const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
+const session = { id: 'p', title: 'p', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+
+const Column: React.FC<{ queued: { id: string; prompt?: string; ahead?: number; key?: string }[]; pending?: Pending[]; cancel?: (t: string) => Promise<'stopping' | 'not-running'> }> = ({ queued, pending = [], cancel }) => (
+  <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={SAVED} onSend={async () => undefined} pending={pending} onPending={() => {}} queuedTurns={queued} onCancelQueued={cancel} keyed />
+);
+const rows = (c: HTMLElement) => Array.from(c.querySelectorAll('.tb.pending.queued'));
+const prompts = (c: HTMLElement) => rows(c).map((r) => r.querySelector('.bubble')!.textContent);
+
+describe('queued turns from the record', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a queued turn this browser did not send shows up, with its place in line', async () => {
+    const r = await render(<Column queued={[{ id: 't_other', prompt: 'review this from my phone', ahead: 1 }]} />);
+    expect(prompts(r.container)).toEqual(['review this from my phone']);
+    expect(rows(r.container)[0].querySelector('.tb-state')!.textContent).toBe('queued · runs after the running turn');
+    r.unmount();
+  });
+
+  it('a just-sent message is shown once: it is the record’s turn once the list has it', async () => {
+    const mine: Pending = { key: 'k1', prompt: 'make it blue', turnsAtSend: 0, state: 'queued', turn: 't_mine', ahead: 1 };
+    // Before the list has it: the browser's own row only.
+    const r = await render(<Column queued={[]} pending={[mine]} />);
+    expect(prompts(r.container)).toEqual(['make it blue']);
+    // The list now has it (by turn id, then also by key), and another turn too.
+    await act(async () => {
+      r.root.render(<Column queued={[{ id: 't_mine', ahead: 2 }, { id: 't_other', prompt: 'other', ahead: 3 }]} pending={[mine]} />);
+    });
+    expect(prompts(r.container)).toEqual(['make it blue', 'other']);
+    // Matched by its key alone, when the answer to the send has not come back.
+    const sending: Pending = { key: 'k2', prompt: 'by key', turnsAtSend: 0, state: 'sending' };
+    await act(async () => {
+      r.root.render(<Column queued={[{ id: 't_k2', key: 'k2', prompt: 'by key' }]} pending={[sending]} />);
+    });
+    expect(Array.from(r.container.querySelectorAll('.tb.pending .bubble')).map((b) => b.textContent)).toEqual(['by key']);
+    r.unmount();
+  });
+
+  it('Cancel works on a queued turn from elsewhere; Edit puts its text in the box', async () => {
+    const cancel = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'stopping');
+    const r = await render(<Column queued={[{ id: 't_other', prompt: 'from the phone' }]} cancel={cancel} />);
+    await click(rows(r.container)[0].querySelector('.pend-edit'));
+    await flush();
+    expect(cancel).toHaveBeenCalledWith('t_other');
+    expect(rows(r.container)).toEqual([]);
+    expect((r.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('from the phone');
+    r.unmount();
+    // Cancel, with the turn already started: it stays, and says so.
+    const late = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'not-running');
+    const r2 = await render(<Column queued={[{ id: 't_x', prompt: 'too late' }]} cancel={late} />);
+    await click(rows(r2.container)[0].querySelector('.pend-cancel'));
+    await flush();
+    expect(rows(r2.container).length).toBe(1);
+    expect(rows(r2.container)[0].textContent).toContain(TOO_LATE);
+    r2.unmount();
+  });
+
+  it('through the app: a queued turn of the shown session in the turn list shows with its text, and Cancel stops it', async () => {
+    const lr = liveReplay(
+      [
+        ev({ session: 'p', kind: 'session.registered', agent: 'claude', folder: '/w' }),
+        ev({ session: 'p', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'first', agent: 'claude', agent_id: 'claude', folder: '/w' }),
+        ev({ session: 'p', kind: 'model.requested', turn: 'T1', exchange: 'x1' }),
+        ev({ session: 'p', kind: 'model.responded', turn: 'T1', exchange: 'x1', status: 200, text: 'done' }),
+        ev({ session: 'p', kind: 'run.ended', turn: 'T1' }),
+      ],
+      { listAgents: async () => SAVED, getTurnText: async () => ({ prompt: 'queued by another agent' }), stopTurn: vi.fn(async () => 'stopping' as const) }
+    );
+    let list: ApiTurn[] = [{ id: 'Tq', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 1, asked: '2026-12-01T10:00:00Z' }];
+    const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list, stop: async () => {} };
+    const r = await render(<App dataSource={lr.source} queue={queue} />);
+    for (let i = 0; i < 100 && !(shownSession(r.container) === 'p' && r.container.querySelector('.tb.pending.queued .bubble')?.textContent === 'queued by another agent'); i++) {
+      await act(async () => {
+        await new Promise((d) => setTimeout(d, 20));
+      });
+    }
+    expect(prompts(r.container)).toEqual(['queued by another agent']);
+    await click(rows(r.container)[0].querySelector('.pend-cancel'));
+    await flush();
+    expect(lr.source.stopTurn).toHaveBeenCalledWith('Tq');
+    r.unmount();
+  });
+
+  // Two sessions, p shown, q with a queued turn of its own.
+  const twoSessions = (extra: Record<string, unknown> = {}) => {
+    const one = (s: string): CockpitEvent[] => [
+      ev({ session: s, kind: 'session.registered', agent: 'claude', folder: '/w' }),
+      ev({ session: s, kind: 'turn.started', turn: `T${s}`, exchange: `x${s}`, text: `first of ${s}`, agent: 'claude', agent_id: 'claude', folder: '/w' }),
+      ev({ session: s, kind: 'model.requested', turn: `T${s}`, exchange: `x${s}` }),
+      ev({ session: s, kind: 'model.responded', turn: `T${s}`, exchange: `x${s}`, status: 200, text: 'done' }),
+      ev({ session: s, kind: 'run.ended', turn: `T${s}` }),
+    ];
+    return liveReplay([...one('p'), ...one('q')], { listAgents: async () => SAVED, ...extra });
+  };
+  const wait = async (ok: () => boolean) => {
+    for (let i = 0; i < 100 && !ok(); i++) {
+      await act(async () => {
+        await new Promise((d) => setTimeout(d, 20));
+      });
+    }
+  };
+
+  it('while another session loads, the conversation on screen shows only its own queued turns, and Cancel and the prompt read stay with it', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((res) => (release = res));
+    const getTurnText = vi.fn(async (_s: string, id: string) => ({ prompt: `text of ${id}` }));
+    const stopTurn = vi.fn(async () => 'stopping' as const);
+    const lr = twoSessions({
+      getTurnText,
+      stopTurn,
+      getTurns: async (id: string) => {
+        if (id === 'q') await gate;
+        return lr.replay().getTurns(id);
+      },
+    });
+    const list: ApiTurn[] = [
+      { id: 'Qp', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 1, asked: '2026-12-01T10:00:00Z' },
+      { id: 'Qq', session: 'q', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 1, asked: '2026-12-01T10:00:01Z' },
+    ];
+    const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list, stop: async () => {} };
+    const r = await render(<App dataSource={lr.source} queue={queue} />);
+    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'));
+    await click(r.container.querySelector('#sessions [data-session="p"]'));
+    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).length === 1);
+    expect(prompts(r.container)).toEqual(['text of Qp']);
+    // Pick q: its turns are still loading, so p stays on screen.
+    await click(r.container.querySelector('#sessions [data-session="q"]'));
+    await wait(() => false || getTurnText.mock.calls.length > 5);
+    expect(shownSession(r.container)).toBe('p');
+    // p's column shows p's queued turn only, and q's was never read for it.
+    expect(prompts(r.container)).toEqual(['text of Qp']);
+    expect(getTurnText.mock.calls.some(([s, id]) => s === 'q' || id === 'Qq')).toBe(false);
+    await click(rows(r.container)[0].querySelector('.pend-cancel'));
+    await flush();
+    expect(stopTurn).toHaveBeenCalledWith('Qp');
+    expect(stopTurn).not.toHaveBeenCalledWith('Qq');
+    release();
+    await wait(() => shownSession(r.container) === 'q');
+    expect(shownSession(r.container)).toBe('q');
+    r.unmount();
+  });
+
+  it('a message the browser marked failed, which the record lists as queued by its key, is that queued turn: Cancel stops it', async () => {
+    const failed: Pending = { key: 'k9', prompt: 'my words', turnsAtSend: 0, state: 'failed', error: 'the answer did not come back' };
+    const cancel = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'stopping');
+    const r = await render(<Column queued={[{ id: 't_k9', key: 'k9', ahead: 2 }]} pending={[failed]} cancel={cancel} />);
+    // One row, queued, with its own prompt and the record's place in line; no failure, no Retry.
+    expect(prompts(r.container)).toEqual(['my words']);
+    expect(rows(r.container)[0].querySelector('.tb-state')!.textContent).toBe('queued · runs after 2 turns');
+    expect(r.container.querySelectorAll('.tb.pending').length).toBe(1);
+    expect(rows(r.container)[0].textContent).not.toContain('did not come back');
+    await click(rows(r.container)[0].querySelector('.pend-cancel'));
+    await flush();
+    expect(cancel).toHaveBeenCalledWith('t_k9');
+    // Not listed as queued: it stays failed, as before.
+    const r2 = await render(<Column queued={[]} pending={[failed]} cancel={cancel} />);
+    expect(rows(r2.container)).toEqual([]);
+    expect(r2.container.querySelectorAll('.tb.pending.failed, .tb.pending').length).toBe(1);
+    r.unmount();
+    r2.unmount();
+  });
+
+  it('Edit waits for the queued prompt to be read; Cancel works meanwhile', async () => {
+    const cancel = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'stopping');
+    const r = await render(<Column queued={[{ id: 't_slow' }]} cancel={cancel} />);
+    const edit = rows(r.container)[0].querySelector('.pend-edit') as HTMLButtonElement;
+    const stop = rows(r.container)[0].querySelector('.pend-cancel') as HTMLButtonElement;
+    expect(edit.disabled).toBe(true);
+    expect(stop.disabled).toBe(false);
+    await click(edit);
+    await flush();
+    expect(cancel).not.toHaveBeenCalled();
+    // The text arrives: Edit works, and puts the real prompt back.
+    await act(async () => {
+      r.root.render(<Column queued={[{ id: 't_slow', prompt: 'the real words' }]} cancel={cancel} />);
+    });
+    const edit2 = rows(r.container)[0].querySelector('.pend-edit') as HTMLButtonElement;
+    expect(edit2.disabled).toBe(false);
+    await click(edit2);
+    await flush();
+    expect(cancel).toHaveBeenCalledWith('t_slow');
+    expect((r.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('the real words');
+    r.unmount();
+  });
+
+  it('a prompt read that failed is tried again on the next refresh of the queue, and a read that worked is not asked for twice', async () => {
+    let calls = 0;
+    const getTurnText = vi.fn(async (_s: string, id: string) => {
+      if (id === 'Qp' && ++calls === 1) throw new Error('network');
+      return { prompt: `text of ${id}` };
+    });
+    const lr = twoSessions({ getTurnText });
+    const list: ApiTurn[] = [
+      { id: 'Qp', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 1, asked: '2026-12-01T10:00:00Z' },
+      { id: 'Qp2', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 2, asked: '2026-12-01T10:00:01Z' },
+    ];
+    // The same two queued turns on every refresh: nothing else changes.
+    const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list.map((t) => ({ ...t })), stop: async () => {} };
+    const r = await render(<App dataSource={lr.source} queue={queue} />);
+    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'));
+    await click(r.container.querySelector('#sessions [data-session="p"]'));
+    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).includes('text of Qp'));
+    expect(prompts(r.container)).toEqual(['text of Qp', 'text of Qp2']);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(getTurnText.mock.calls.filter(([, id]) => id === 'Qp2').length).toBe(1);
+    r.unmount();
+  });
+});
