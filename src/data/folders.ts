@@ -164,15 +164,20 @@ export function shortPaths(paths: string[]): Map<string, string> {
   return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join('/') : p]));
 }
 
+const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
+
 // AgentBus's own copies of a folder, in the two places they live: a ws_
 // folder in the sessions folder of AgentBus's data folder
 // (.../agentbus/sessions/ws_..., as ~/.local/share/agentbus by default) and a
 // ws_ folder in agentbus-copies (.../agentbus-copies/ws_...). Never offered as
 // a folder to start in. A project that merely has an agentbus folder above it
-// or a ws_ folder in it is not one. A data folder moved with AGENTBUS_HOME is
-// not known here: its copies are told only if it is still named agentbus.
+// or a ws_ folder in it is not one. A copy in a data folder of any other name
+// (AGENTBUS_HOME) is told by its folder name: a workspace id, ws_ and 16 hex digits.
 export function isAgentBusCopy(path: string): boolean {
   const parts = path.split('/').filter(Boolean);
+  // Whatever the data folder is called (AGENTBUS_HOME moves it), a copy is
+  // kept in a folder named by its workspace id: ws_ and 16 hex digits.
+  if (parts.some((p) => WORKSPACE_ID.test(p))) return true;
   for (let i = 1; i < parts.length; i++) {
     if (!parts[i].startsWith('ws_')) continue;
     if (/^agentbus-copies$/i.test(parts[i - 1])) return true;

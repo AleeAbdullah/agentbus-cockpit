@@ -2877,6 +2877,11 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     expect(isAgentBusCopy('/Users/ana/agentbus/ws_notes')).toBe(false);
     expect(isAgentBusCopy('/Users/ana/agentbus/sessions/notes/ws_x')).toBe(false);
     expect(isAgentBusCopy('/Users/ana/Sites/ws_notes')).toBe(false);
+    // A data folder moved with AGENTBUS_HOME and named anything: its copies are
+    // still told, by the workspace id the folder is named by.
+    expect(isAgentBusCopy('/Users/ana/demo-data/runs/ws_62cdf54fda6298fa')).toBe(true);
+    expect(isAgentBusCopy('/srv/abus-home/sessions/ws_0123456789abcdef/app')).toBe(true);
+    expect(isAgentBusCopy('/Users/ana/Sites/ws_0123456789abcdeX')).toBe(false);
     expect(isAgentBusCopy('/Users/ana/agentbus/sessions/ws')).toBe(false);
   });
 });

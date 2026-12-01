@@ -12,6 +12,7 @@ import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
 import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
+import { programOf } from './program';
 
 export type LiveState =
   | 'starting' // the agent runs, no model call yet
@@ -438,6 +439,12 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
   }
   if (tools.length > 1) return open('tools', `${tools.length} tools running`, toolsAt);
 
+  // A shell turn has no model: it is labelled by the program its line runs.
+  if (name === 'shell') {
+    const prog = programOf(typeof start?.text === 'string' ? start.text : '');
+    // The program's name keeps its own case, unlike a state word.
+    return { ...open('agent', prog.verb, startedMs), line: `${prog.name} · ${prog.verb} · ${formatElapsed(now - startedMs)}` };
+  }
   if (modelCalls.length === 0) return open('starting', `Starting ${name ? harnessName(name) : 'the agent'}`, startedMs);
   const lastAt = Math.max(...events.map((e) => ms(e.time)));
   return open('agent', 'Waiting on the agent', lastAt);

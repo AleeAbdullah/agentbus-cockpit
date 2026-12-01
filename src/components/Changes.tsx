@@ -607,11 +607,16 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               preview && (
                 <>
                   <div className="tab-sum">
-                    <b>{has ? files(preview.count || preview.files.length) : 'Nothing to apply'}</b>
+                    {/* From the click until the outcome is known the preview may
+                        already read empty (the changes are being written):
+                        say so, never "Nothing to apply". */}
+                    <b>{has ? files(preview.count || preview.files.length) : pending ? 'Applying…' : 'Nothing to apply'}</b>
                     <span className="sep"> · </span>
                     {has
                       ? 'would be written to your folder, each against what it holds now'
-                      : preview.why || `your folder matches this ${SESSION}`}
+                      : pending
+                        ? 'the changes are being written to your folder'
+                        : preview.why || `your folder matches this ${SESSION}`}
                   </div>
                   {preview.previewed_at && (
                     <div className="nd-note ap-asof">

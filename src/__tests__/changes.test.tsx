@@ -1324,4 +1324,26 @@ describe('Review of several folders', () => {
     expect(one.container.querySelector('.ch-folder')).toBeNull();
     one.unmount();
   });
+
+  it('from the click until the outcome is known the panel says "Applying…", even when a read already shows nothing to apply', async () => {
+    const apply = vi.fn(async () => ({ state: 'queued', event: 'ev_a' }) as ApplyState);
+    // The outcome stays queued: the apply has not been recorded yet.
+    const readOutcome = vi.fn(async (): Promise<WorkspaceOutcome> => ({ state: 'queued' }));
+    const r = await render(<ApplyPanel preview={preview} apply={apply} readOutcome={readOutcome} pollMs={10} onApplyEnded={() => {}} />);
+    await click(button(r.container.querySelector('#right')!, 'Applying…') ?? button(r.container.querySelector('#right')!, 'Apply'));
+    await flush();
+    // The panel re-reads and the preview is already empty (the files are written).
+    await act(async () => {
+      r.root.render(<ApplyPanel preview={nothing} apply={apply} readOutcome={readOutcome} pollMs={10} onApplyEnded={() => {}} />);
+    });
+    const sum = r.container.querySelector('.tab-sum')!.textContent!;
+    expect(sum).toContain('Applying…');
+    expect(sum).not.toContain('Nothing to apply');
+    expect(r.container.querySelector('#right')!.textContent).not.toContain('Nothing to apply');
+    r.unmount();
+    // Without an apply under way, an empty preview still says so.
+    const r2 = await render(<ApplyPanel preview={nothing} apply={apply} readOutcome={readOutcome} />);
+    expect(r2.container.querySelector('.tab-sum')!.textContent).toContain('Nothing to apply');
+    r2.unmount();
+  });
 });

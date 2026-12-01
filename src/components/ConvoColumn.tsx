@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
+import { programOf } from '../data/program';
 import { Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
@@ -10,7 +11,7 @@ import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
 import { AskedWork, askedLine, askedReview, askedType, queuedWaitMs, SHELL_HARNESS } from '../data/askedWork';
-import { bangLine, commandEnded, shortLine, turnCommand } from '../data/commands';
+import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { PencilIcon, TitleEdit } from './TitleEdit';
 import { SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
@@ -1027,7 +1028,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     // A command (a turn of the shell agent) reads as a command does: its state
     // and how long it has run, with no agent to name.
     if (askedType(w) === 'command') {
-      return { w, line: w.state === 'running' ? `running${w.sinceMs !== undefined ? ` · ${formatElapsed(now - w.sinceMs)}` : ''}` : 'queued' };
+      const verb = programOf(w.title ?? '').verb;
+      return { w, line: w.state === 'running' ? `${verb}${w.sinceMs !== undefined ? ` · ${formatElapsed(now - w.sinceMs)}` : ''}` : 'queued' };
     }
     return { w, line: askedLine(w, agentNameOf(w.agent, agents), !!w.review || askedReview(events, w.id), askerRunning, now, waited) };
   });
@@ -1379,9 +1381,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                         {w.title && (
                           <>
                             {type === 'command' ? (
-                              <code className="asked-title wait-cmd" title={w.title}>
-                                $ {shortLine(w.title, 48)}
-                              </code>
+                              <span className="asked-title wait-cmd" title={w.title}>
+                                {programOf(w.title).name}
+                              </span>
                             ) : (
                               <span className="asked-title" title={w.title}>
                                 {shortTitle(w.title)}
@@ -1413,12 +1415,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   <span className={`live-line ${c.state === 'running' ? 'run' : 'dim'}`}>
                     {c.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
                     <span className="live-text">
-                      <code className="asked-title wait-cmd" title={c.line}>
-                        $ {shortLine(c.line, 48)}
-                      </code>
+                      <span className="asked-title wait-cmd" title={c.line}>
+                        {programOf(c.line).name}
+                      </span>
                       <span className="sep"> · </span>
                       <span className="asked-line">
-                        {c.state === 'running' ? `running · ${formatElapsed(now - Date.parse(c.created))}` : 'queued'}
+                        {c.state === 'running' ? `${programOf(c.line).verb} · ${formatElapsed(now - Date.parse(c.created))}` : 'queued'}
                       </span>
                     </span>
                   </span>
