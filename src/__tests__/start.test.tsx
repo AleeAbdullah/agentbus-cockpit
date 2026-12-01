@@ -304,6 +304,15 @@ async function submitForm(form: Element | null) {
   await settle();
 }
 
+// A new session: the dialog sets it up, then the first message is typed in
+// the conversation box and sent like any other.
+async function startWith(r: { container: HTMLElement }, dialog: Element | null, text: string) {
+  await submitForm(dialog);
+  await settle();
+  await setValue(r.container.querySelector('#c-reply textarea'), text);
+  await submitForm(r.container.querySelector('#c-reply form'));
+}
+
 async function mount(svc: ReturnType<typeof fakeService>) {
   vi.stubGlobal('fetch', svc.fn);
   const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} />);
@@ -345,8 +354,9 @@ describe('New session', () => {
     expect(options[0][2]).toBe(false);
     expect(options[1][2]).toBe(true);
     expect(document.querySelector('[role="listbox"]')).toBeNull();
-    // An agent and a folder, then an optional name and first message.
-    expect(Array.from(dialog.querySelectorAll('input, [role="combobox"], textarea')).map((e) => e.getAttribute('name'))).toEqual(['agent', 'folder', 'name', 'prompt']);
+    // An agent and a folder, then an optional name. No message box: the first
+    // message is typed in the conversation.
+    expect(Array.from(dialog.querySelectorAll('input, [role="combobox"], textarea')).map((e) => e.getAttribute('name'))).toEqual(['agent', 'folder', 'name']);
     // No browser-drawn select anywhere in the dialog.
     expect(dialog.querySelector('select')).toBeNull();
     expect(dialog.textContent).toContain('Claude Code · default model · subscription');
@@ -360,17 +370,16 @@ describe('New session', () => {
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
 
     // The three calls, in order: the folder and mode on the workspace, the
     // workspace on the session, the message on the turn. The turn carries no
     // folder or mode.
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
-    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1' });
+    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1', idempotency_key: expect.any(String) });
     const run = svc.reqs.find((q) => q.path === '/api/v0/turns' && q.method === 'POST');
     expect(run?.method).toBe('POST');
-    expect(run?.body).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
+    expect(run?.body).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README', idempotency_key: expect.any(String) });
     expect(r.container.querySelector('.new-dialog')).toBeNull();
     expect(JSON.parse(localStorage.getItem('agentbus.folders') ?? '[]')).toEqual(['/Users/ana/x']);
     // Recent folders and the remembered mode: nothing else is kept.
@@ -387,6 +396,52 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('the dialog has no message box: it sets the session up, and the first message is typed in the conversation', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    expect(dialog.querySelector('textarea')).toBeNull();
+    expect(dialog.textContent).not.toMatch(/first message/i);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    // Starting made only the workspace: no session and no turn yet.
+    expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
+    expect(svc.reqs.some((q) => q.method === 'POST' && q.path === '/api/v0/sessions')).toBe(false);
+    expect(svc.reqs.some((q) => q.method === 'POST' && q.path === '/api/v0/turns')).toBe(false);
+    expect(r.container.querySelector('.new-dialog')).toBeNull();
+    r.unmount();
+  });
+
+  it('after Start, the conversation box has the focus', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    const box = r.container.querySelector('#c-reply textarea');
+    expect(box).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+    r.unmount();
+  });
+
+  it('a new session whose first message is "!ls" makes a shell turn, like every later "!" message', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await startWith(r, dialog, '!ls');
+    // The line runs on the shell agent, without its "!": not a Claude turn
+    // with the prompt "!ls".
+    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'shell', prompt: 'ls', idempotency_key: expect.any(String) });
+    r.unmount();
+  });
+
   it('a queued first message shows in the new session at once, and stays until its turn starts', async () => {
     const svc = fakeService({
       sessions: [row('s1')],
@@ -399,8 +454,7 @@ describe('New session', () => {
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'fix the build');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'fix the build');
     await settle();
     // Not listed yet, no turn started: the message is already there, queued.
     const queued = () => r.container.querySelector('#convo .tb.pending.queued');
@@ -448,11 +502,10 @@ describe('New session', () => {
     await act(async () => {});
     expect(lead().map((b) => b.textContent)).toEqual(['old']);
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
     // A listed folder goes by its reference and machine, on the workspace.
     expect(workspaceBody(svc)).toEqual({ folder_ref: 'fld_00000000000000b2', machine: 'con_2', mode: 'copy' });
-    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
+    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README', idempotency_key: expect.any(String) });
     expect(r.container.querySelector('.new-dialog')).toBeNull();
     // A folder by reference is not a path to remember.
     expect(localStorage.getItem('agentbus.folders')).toBeNull();
@@ -468,14 +521,13 @@ describe('New session', () => {
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'x');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
-    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x' });
+    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x', idempotency_key: expect.any(String) });
     r.unmount();
   });
 
-  it('a refused run shows the API message and keeps the dialog open', async () => {
+  it('a first message the service refuses shows its words on the message, with Edit, in the new session', async () => {
     const svc = fakeService({
       sessions: [row('s1')],
       events: { s1: oneTurn('s1', 'hi') },
@@ -486,11 +538,15 @@ describe('New session', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    await setValue(dialog.querySelector('input[name="folder"]'), '/nope');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
-    expect(r.container.querySelector('.new-dialog .form-error')?.textContent).toBe('no saved agent named claude');
-    expect(localStorage.getItem('agentbus.folders')).toBeNull();
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await startWith(r, dialog, 'x');
+    // The dialog only set the session up, so it is closed; the refusal is on
+    // the message, which stays to edit and send again.
+    expect(r.container.querySelector('.new-dialog')).toBeNull();
+    const failed = r.container.querySelector('#convo .tb.pending.failed');
+    expect(failed?.querySelector('.bubble')?.textContent).toBe('x');
+    expect(failed?.textContent).toContain('no saved agent named Claude Code');
+    expect(failed?.querySelector('.pend-back')).not.toBeNull();
     r.unmount();
   });
 
@@ -536,8 +592,7 @@ describe('The mode selector', () => {
     expect(dialog.querySelector('[data-mode="locked"]')).toBeNull();
     expect(dialog.textContent).not.toContain('Locked');
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     r.unmount();
   });
@@ -551,8 +606,7 @@ describe('The mode selector', () => {
     await click(mode(dialog, 'direct'));
     expect(mode(dialog, 'direct').getAttribute('aria-checked')).toBe('true');
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'direct' });
     expect(localStorage.getItem('agentbus.mode')).toBe('direct');
     r.unmount();
@@ -606,8 +660,7 @@ describe('The mode selector', () => {
     expect(dialog.querySelector('.nd-sandbox .nd-note')!.textContent).toContain('under your Sandbox rules');
     expect(dialog.querySelector('button.nd-add-folder')).not.toBeNull();
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'sandbox' });
     expect(workspaceBody(svc)).not.toHaveProperty('sandbox');
     expect(localStorage.getItem('agentbus.mode')).toBe('sandbox');
@@ -683,9 +736,9 @@ describe('The Discarded mark', () => {
 });
 
 describe('The started turn', () => {
-  // POST /turns names the turn it starts; the cockpit selects that turn,
-  // not just its session, once the turn is on screen.
-  it('starting a session selects its turn when it arrives', async () => {
+  // POST /turns names the turn it starts; the cockpit shows that turn in the
+  // new session once it is on screen.
+  it('starting a session shows its turn when it arrives', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     // The panel is open, so the selection shows.
@@ -694,17 +747,19 @@ describe('The started turn', () => {
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
 
     svc.state.sessions = [row('new1', { open: true, last: '2026-11-05T10:00:00Z' }), row('s1')];
     await svc.push(ev({ session: 'new1', kind: 'run.started', hold: 'h1', turn: 'Tn', agent: 'claude', folder: '/Users/ana/x' }));
     await svc.push(ev({ session: 'new1', kind: 'turn.started', turn: 'Tn', text: 'read the README' }));
     await settle();
     expect(r.container.querySelector('#sessions .sess.on code')?.textContent).toBe('new1');
-    const marked = r.container.querySelector('#convo .tb.lvl-sel');
-    expect(marked?.querySelector('.bubble')?.textContent).toBe('read the README');
-    expect(r.container.querySelectorAll('#convo .lvl-sel')).toHaveLength(1);
+    // A new session opens on its empty conversation with the panel closed, so
+    // no turn is marked; the turn is the one shown, and a click opens it.
+    expect(r.container.querySelector('#convo .tb .bubble')?.textContent).toBe('read the README');
+    expect(r.container.querySelectorAll('#convo .lvl-sel')).toHaveLength(0);
+    await click(r.container.querySelector('#convo .tb'));
+    expect(r.container.querySelector('#convo .tb.lvl-sel .bubble')?.textContent).toBe('read the README');
     r.unmount();
   });
 
@@ -717,8 +772,7 @@ describe('The started turn', () => {
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
     svc.state.sessions = [row('new1', { open: true, last: '2026-11-05T10:00:00Z' }), row('s1')];
     await svc.push(ev({ session: 'new1', kind: 'run.started', hold: 'h1', turn: 'Tn', agent: 'claude', folder: '/Users/ana/x' }));
     await svc.push(ev({ session: 'new1', kind: 'turn.started', turn: 'Tn', text: 'read the README' }));
@@ -804,11 +858,10 @@ describe('The started turn', () => {
       await settle();
       const dialog = r.container.querySelector('.new-dialog')!;
       await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-      await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-      await submitForm(dialog);
+      await startWith(r, dialog, 'go');
 
       // Before the reply, the person picks something else.
-      let want: string;
+      let want: string | undefined;
       if (how === 'session') {
         const other = Array.from(r.container.querySelectorAll('#sessions .sess')).find((b) => rowSession(b) === 's3');
         await click(other ?? null);
@@ -818,7 +871,9 @@ describe('The started turn', () => {
           (b) => b.querySelector('b')?.textContent?.toLowerCase().includes('codex')
         );
         await click(codex ?? null);
-        want = 's1';
+        // A pick of an agent changes no session: the new session's conversation
+        // stays up, and no listed session is on.
+        want = undefined;
       }
       await settle();
       expect(r.container.querySelector('#sessions .sess.on code')?.textContent).toBe(want);
@@ -872,12 +927,11 @@ describe('New session: name, no first message, folders', () => {
     const { r, dialog } = await openDialog(svc);
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     await setValue(dialog.querySelector('input[name="name"]'), '  Login fix ');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
     await settle();
     // The name goes on the session (POST /sessions), its own noun; no PATCH.
-    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
-    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1', title: 'Login fix' });
+    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README', idempotency_key: expect.any(String) });
+    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1', title: 'Login fix', idempotency_key: expect.any(String) });
     expect(patches(svc)).toEqual([]);
     r.unmount();
   });
@@ -886,10 +940,9 @@ describe('New session: name, no first message, folders', () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const { r, dialog } = await openDialog(svc);
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'read the README');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'read the README');
     await settle();
-    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1' });
+    expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1', idempotency_key: expect.any(String) });
     expect(patches(svc)).toEqual([]);
     r.unmount();
   });
@@ -1170,8 +1223,7 @@ describe('New session: name, no first message, folders', () => {
     });
     const { r, dialog } = await openDialog(svc);
     await setValue(dialog.querySelector('input[name="folder"]'), '/config/Sites/');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'x');
     await settle();
     expect(dialog.querySelector('.form-error')?.textContent).toBe('That folder does not exist.');
     await submitForm(dialog);
@@ -2400,11 +2452,10 @@ describe('New session: the machine, then a folder on it', () => {
     const { r, dialog } = await openDialog(svc);
     await choose(dialog, 'con_c');
     await setValue(dialog.querySelector('input[name="folder"]'), '/work/new');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'x');
     // The folder and the machine go on the workspace; the turn names only the session.
     expect(workspaceBody(svc)).toEqual({ folder: '/work/new', machine: 'con_c', mode: 'copy' });
-    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x' });
+    expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x', idempotency_key: expect.any(String) });
     expect(JSON.parse(localStorage.getItem('agentbus.folders.con_c') ?? '[]')).toEqual(['/work/new']);
     expect(localStorage.getItem('agentbus.folders')).toBeNull();
     expect(localStorage.getItem('agentbus.machine')).toBe('con_c');
@@ -2444,8 +2495,7 @@ describe('New session: the machine, then a folder on it', () => {
     });
     const { r, dialog } = await openDialog(svc);
     await setValue(dialog.querySelector('input[name="folder"]'), '/x');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'x');
     await settle();
     expect(dialog.querySelector('.form-error')?.textContent).toBe('That machine is offline. Run agentbus runner on it, or pick another machine.');
     r.unmount();
@@ -2477,8 +2527,7 @@ describe('Several folders', () => {
     await click(picks()[1]);
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('framework');
     expect((dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).value).toBe('cockpit');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({
       folders: [{ folder_ref: 'fld_00000000000000a1' }, { folder_ref: 'fld_00000000000000b2' }],
       machine: 'con_1',
@@ -2499,8 +2548,7 @@ describe('Several folders', () => {
     await click(dialog.querySelector('button[aria-label="Remove folder 2"]') as HTMLButtonElement);
     expect(dialog.querySelector('input[name="folder-2"]')).toBeNull();
     expect(mode(dialog, 'direct').disabled).toBe(false);
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/x', mode: 'copy' });
     r.unmount();
   });
@@ -2548,8 +2596,7 @@ describe('Several folders', () => {
     expect(dialog.querySelector('.nd-dup')?.textContent).toBe('This folder is already in the list.');
     await act(async () => (dialog.querySelector('input[name="folder-2"]') as HTMLInputElement).focus());
     await click(dialog.querySelector('.nd-recent button') as HTMLButtonElement);
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({
       folders: [{ folder: '/work/project' }, { folder_ref: 'fld_00000000000000c3' }],
       machine: 'con_2',
@@ -2796,8 +2843,7 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     // The label is the same with the fold shut: it does not change as it opens.
     // Each goes by its own reference.
     await click(r3.find((b) => b.textContent === 'career/r3'));
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder_ref: R3A, mode: 'copy' });
     r.unmount();
   });
@@ -2860,8 +2906,7 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     await setValue(dialog.querySelector('input[name="folder"]'), 'app');
     expect(buttons(dialog).map((b) => b.getAttribute('title'))).toEqual(['/Users/ana/work/app', 'fld_00000000000000a1']);
     await click(lead[0]);
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'go');
-    await submitForm(dialog);
+    await startWith(r, dialog, 'go');
     // Started in the path picked, not in the folder the name shares.
     expect(workspaceBody(svc)).toEqual({ folder: '/Users/ana/work/app', mode: 'copy' });
     r.unmount();

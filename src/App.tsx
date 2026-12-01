@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, ConvoColumn, currentAgent, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { agentNameOf, ConvoColumn, currentAgent, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -27,7 +27,7 @@ import { SessionsColumn } from './components/SessionsColumn';
 import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
-import { addLiveEvent, LiveTurns, mergeLive, noteEventTime, steadyNow } from './data/liveStatus';
+import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
 import { askedWork } from './data/askedWork';
 import { refreshNow } from './utils/useNow';
@@ -44,6 +44,7 @@ import {
   EventSelection,
   Level,
   RunRequest,
+  SessionSetup,
   SavedAgent,
   SessionDetail,
   SessionEventsOptions,
@@ -87,7 +88,7 @@ async function inBatches<T>(items: T[], n: number, work: (item: T) => Promise<vo
 // is made, and session is set once its first message started one.
 interface Draft {
   id: number;
-  req: RunRequest;
+  req: SessionSetup;
   title?: string;
   session?: string;
   workspace: string;
@@ -955,7 +956,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     [dataSource]
   );
   const loadTurn = useCallback((sessionId: string, turnId: string) => dataSource.getTurn(sessionId, turnId), [dataSource]);
-  const canStart = !!(dataSource.startRun && dataSource.listAgents);
+  const canStart = !!(dataSource.createWorkspace && dataSource.startInWorkspace && dataSource.listAgents);
   // The harnesses the service finds: the agent form reads them.
   const loadHarnesses = useCallback(() => dataSource.getHarnesses!(), [dataSource]);
   const loadModels = useCallback(
@@ -1172,23 +1173,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     await dataSource.removeAgent!(id);
     setAgentsKey((k) => k + 1);
   };
-  // A session's first turn: POST /api/v0/turns with no session. A name the
-  // person gave is set right after, with PATCH /api/v0/sessions/<id>.
-  const launch = async (req: RunRequest, title: string | undefined, gen: number): Promise<Started> => {
-    // A listed folder goes by its reference; a typed path goes with the
-    // machine picked, whose runner checks it. The session runs there. The
-    // source makes the three calls (workspace, session, turn); the name goes
-    // on the session, the folder and the mode on the workspace.
-    const at = req.folder_ref
-      ? { folder_ref: req.folder_ref, machine: req.machine }
-      : { folder: req.folder, ...(req.machine ? { machine: req.machine } : {}) };
-    const started = await dataSource.startRun!({ ...req, ...at, title });
-    refreshQueue?.();
-    if (req.folder) rememberFolder(req.folder, req.machine);
-    if (req.machine) rememberMachine(req.machine);
-    awaitTurn(gen, started);
-    return started;
-  };
   // A draft's first message: the session and its first turn, in the workspace
   // the draft already holds. The folder was checked when that workspace was
   // made, so this cannot be refused for the folder.
@@ -1198,68 +1182,34 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     awaitTurn(gen, started);
     return started;
   };
-  // A session with no first message is a draft here: an empty conversation
-  // with the agent, folder and name. A session in AgentBus starts with its
-  // first turn, so the draft becomes one when its first message is sent. Its
-  // workspace is made up front (startRun), so the folder is already checked:
-  // the draft always names a good folder, and its first message cannot be
-  // refused for one.
+  // A new session is a draft here: an empty conversation with the agent,
+  // folder and name, where the first message is sent like every other (a "!"
+  // line included). A session in AgentBus starts with its first turn, so the
+  // draft becomes one when that message is sent. Its workspace is made up front
+  // (createWorkspace), so the folder is already checked: the draft always names
+  // a good folder, and its first message cannot be refused for one.
   // The latest workspace.updated result per workspace, as streamed.
   const [lastUpdates, setLastUpdates] = useState<Record<string, { result?: string; conflicts?: string[] }>>({});
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftSeq = useRef(0);
-  const startRun = async (req: RunRequest, title?: string) => {
-    if (req.prompt.trim() === '') {
-      // Make the workspace now, while the form is still open. That is where the
-      // runner checks the folder, so a bad one is refused here: the error
-      // throws out to the dialog, which stays open with everything kept, and no
-      // draft -- and no session -- is ever made from a folder that cannot be
-      // used.
-      const workspace = await dataSource.createWorkspace!(req);
-      if (req.folder) rememberFolder(req.folder, req.machine);
-      if (req.machine) rememberMachine(req.machine);
-      // Only now that the workspace exists do we make this the newest send and
-      // open the draft. Bumping after the refusal above would have stranded any
-      // other draft's in-flight turn (it reads the generation to auto-select).
-      nextSend();
-      setAwaitedTurn(null);
-      setAwaitedSession(null);
-      setPanelOpen(false);
-      setDraft({ id: ++draftSeq.current, req, title, workspace });
-      setNewSession(null);
-      columns.forward('convo');
-      return;
-    }
-    const gen = nextSend();
-    // Its queued copy goes when its turn is listed (it starts): matched by the
-    // turn's id the reply names.
-    const key = req.idempotency_key ?? messageKey();
-    const started = await launch(req, title, gen);
-    // The new session shows at once, its first message in it, queued until
-    // its turn starts: a draft that already has its session, read from its
-    // pending list until the session is listed and replaces it.
-    const id = ++draftSeq.current;
-    const p: Pending = {
-      key,
-      prompt: req.prompt,
-      turnsAtSend: 0,
-      state: started.state === 'queued' ? 'queued' : 'accepted',
-      ahead: started.ahead,
-      turn: started.turn,
-      queuedAt: started.state === 'queued' ? steadyNow() : undefined,
-      agent: req.agent,
-    };
-    setPendingBySession((m) => ({ ...m, [draftKey(id)]: [p] }));
-    setPendingAlias((m) => ({ ...m, [started.session]: draftKey(id) }));
-    draftRun.current = { id, started: Promise.resolve(started) };
-    // Only when nothing was started, sent or picked since: a late reply never
-    // pulls the person away (awaitTurn's rule).
-    const current = gen === sendGenRef.current;
-    if (current && shownRef.current?.session.id !== started.session) {
-      setDraft({ id, req: { ...req, prompt: '' }, title, workspace: '', session: started.session });
-    } else if (current) {
-      setDraft(null);
-    }
+  const startRun = async (req: SessionSetup, title?: string) => {
+    // Make the workspace now, while the form is still open. That is where the
+    // runner checks the folder, so a bad one is refused here: the error
+    // throws out to the dialog, which stays open with everything kept, and no
+    // draft -- and no session -- is ever made from a folder that cannot be
+    // used. A listed folder goes by its reference; a typed path goes with the
+    // machine picked, whose runner checks it.
+    const workspace = await dataSource.createWorkspace!(req);
+    if (req.folder) rememberFolder(req.folder, req.machine);
+    if (req.machine) rememberMachine(req.machine);
+    // Only now that the workspace exists do we make this the newest send and
+    // open the draft. Bumping after the refusal above would have stranded any
+    // other draft's in-flight turn (it reads the generation to auto-select).
+    nextSend();
+    setAwaitedTurn(null);
+    setAwaitedSession(null);
+    setPanelOpen(false);
+    setDraft({ id: ++draftSeq.current, req, title, workspace });
     setNewSession(null);
     columns.forward('convo');
   };
@@ -1860,6 +1810,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             turnsList: [],
           }}
           resumable
+          focusOnOpen
           onSend={sendDraft}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}

@@ -90,6 +90,9 @@ interface ConvoColumnProps {
   // /api/v0/turns/{id}/stop): the Stop of an agent's row in Waiting on.
   onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
   agentCommands?: ApiCommand[];
+  // The message box takes the focus when this conversation opens: a new
+  // session, whose first message is typed here.
+  focusOnOpen?: boolean;
   // Commands of the sessions this one waits on, shown under their session's row.
   waitedCommands?: ApiCommand[];
   onStopCommand?: (id: string) => Promise<'stopping' | 'not-running'>;
@@ -420,6 +423,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onCancelQueued,
   onNearTurns,
   agentCommands,
+  focusOnOpen,
   waitedCommands,
   onStopCommand,
   onStopAsked,
@@ -617,6 +621,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     ro.observe(el);
     return () => ro.disconnect();
   }, [draft]);
+  // A passive effect, so it runs after a closing dialog gives the focus back.
+  useEffect(() => {
+    if (focusOnOpen) inputRef.current?.focus();
+  }, [focusOnOpen]);
   // The agent picked beside Send; null follows the session's latest turn.
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => {

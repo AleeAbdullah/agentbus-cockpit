@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
-import { Harness, RunRequest, RunnerInfo, SavedAgent, WorkspaceMode } from '../types';
+import { Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, Seg, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
@@ -18,10 +18,10 @@ interface NewSessionDialogProps {
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
-  // Starts the session, with its name when one is given. An empty prompt
-  // opens the conversation empty, for its first message. Rejects with the
-  // API's message when the run is refused.
-  onStart: (req: RunRequest, title?: string) => Promise<void>;
+  // Sets the session up (folder, mode, agent, name) and opens its empty
+  // conversation, where the first message is sent like every other. Rejects
+  // with the API's message when the folder or agent is refused.
+  onStart: (req: SessionSetup, title?: string) => Promise<void>;
   onClose: () => void;
   initialAgent?: string;
   // Opens the agents dialog, to add one.
@@ -241,7 +241,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     e.path ? (shortOf.get(e.path) ?? e.name) : everyPick.filter((x) => x.name === e.name).length > 1 && e.ref ? `${e.name} · ${e.ref.slice(-4)}` : e.name;
   // The row being typed in, and what it holds. Picking a folder is not typing.
   const [typedRow, setTypedRow] = useState<number | null>(null);
-  const [prompt, setPrompt] = useState('');
   const [name, setName] = useState('');
   // The session's mode, remembered per viewer: direct (the agent works in the
   // folder as it is), copy (the default: a copy behind a wall, whose changes
@@ -326,7 +325,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
       rememberMode(mode);
-      await onStart({ agent, ...at, mode, prompt: prompt.trim() === '' ? '' : prompt }, name.trim() || undefined);
+      await onStart({ agent, ...at, mode }, name.trim() || undefined);
     } catch (err) {
       const msg = (err as Error).message;
       setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
@@ -498,11 +497,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
-        <label>
-          <span>First message (optional)</span>
-          <textarea name="prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        </label>
-        {prompt.trim() === '' && <div className="nd-note">Empty: write it in the {SESSION}.</div>}
         {error && (
           <Notice kind="error">
             <WithCode text={error} />

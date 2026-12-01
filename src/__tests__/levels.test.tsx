@@ -448,7 +448,9 @@ describe('selection edge cases', () => {
       getTurn: (s, t) => (s === 'fresh' ? freshReplay.getTurn(s, t) : replay.getTurn(s, t)),
       getHarnesses: async () => [{ name: 'claude', found: true }],
       listAgents: async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }],
-      startRun: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'running' as const }),
+      createWorkspace: async () => 'ws_fresh',
+      startInWorkspace: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'running' as const }),
+      sendMessage: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'running' as const }),
       subscribe: (_cb, onSnapshot) => {
         snapshot = onSnapshot ?? null;
         replay.getSessions().then((l) => onSnapshot?.(l));
@@ -471,10 +473,17 @@ describe('selection edge cases', () => {
     };
     await act(async () => {
       set('.new-dialog input[name="folder"]', '/work/fresh');
-      set('.new-dialog textarea[name="prompt"]', 'hello');
     });
     await act(async () => {
       r.container.querySelector('.new-dialog')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    // The dialog only sets the session up; the first message goes from the box.
+    await act(async () => {
+      set('#c-reply textarea', 'hello');
+    });
+    await act(async () => {
+      r.container.querySelector('#c-reply form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flush();
     const list = await replay.getSessions();

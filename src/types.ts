@@ -391,6 +391,11 @@ export interface SavedAgent extends AgentFields {
 // calls in order: POST /api/v0/workspaces (the folder and the mode), POST
 // /api/v0/sessions (the workspace and the name), then POST /api/v0/turns (the
 // first message). The turn carries no folder or mode; its workspace owns them.
+// What the New session dialog sets up: the session's agent, folder, mode and
+// name. It carries no message; the first message is sent from the
+// conversation box like every other.
+export type SessionSetup = Omit<RunRequest, 'prompt'>;
+
 export interface RunRequest {
   agent: string;
   folder?: string;
@@ -955,13 +960,12 @@ export interface DataSource {
   // A source that can start and continue sessions has these. Each rejects with
   // an Error whose message is the API's own words. Starting resolves with the
   // session id and, from the live API, the new turn's id.
-  startRun?(req: RunRequest): Promise<Started>;
-  // The two halves of startRun, for a session opened empty (no first message).
+  // A new session opens empty and its first message is sent like any other.
   // createWorkspace makes only the workspace, which is where the runner checks
   // the folder, so a bad folder is refused before any draft or session exists.
   // startInWorkspace makes the session and its first turn in a workspace
   // createWorkspace already made, so the folder is never re-checked there.
-  createWorkspace?(req: RunRequest): Promise<string>;
+  createWorkspace?(req: SessionSetup): Promise<string>;
   startInWorkspace?(workspace: string, req: RunRequest): Promise<Started>;
   // agent names a saved agent: the turn runs on it, in the session's folder.
   sendMessage?(
