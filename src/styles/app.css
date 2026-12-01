@@ -1068,8 +1068,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .pg-detail { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.3rem; padding-left: 0.8rem; border-left: 2px solid var(--line); }
 .pg-detail > .pg-note { margin: 0; }
 .pg-detail .nd-seg { align-self: flex-start; }
-.pg-find { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 0.4rem; }
-.pg-find > .nd-note, .pg-find > .form-error { margin: 0; }
 
 /* Settings, Subscriptions: one card per sign-in or key. */
 .subs-list { display: flex; flex-direction: column; gap: 0.5rem; }

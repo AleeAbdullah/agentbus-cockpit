@@ -1,5 +1,5 @@
 import type { WorkspaceOutcome } from './data/outcome';
-import type { Compaction, ConfigFound, Policy, SettingsInfo, Versioned } from './data/settings';
+import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
 export interface Usage {
   input_tokens: number;
@@ -945,9 +945,6 @@ export interface DataSource {
   putInstructions?(text: string, etag: string): Promise<Versioned<string>>;
   getCompaction?(): Promise<Versioned<Compaction>>;
   putCompaction?(c: Compaction, etag: string): Promise<Versioned<Compaction>>;
-  // The usual config paths in the home of a folder's machine, for Use my
-  // config on the Settings page (GET /api/v0/folders/{ref}/home-files).
-  findConfig?(): Promise<ConfigFound>;
   // The apps (tools) control serves, for the Apps page. The list carries facts
   // only; getApp reads one app's full definition (GET /api/v0/tools/{name}).
   // addApp adds a custom app and removeApp drops one (a built-in re-added as

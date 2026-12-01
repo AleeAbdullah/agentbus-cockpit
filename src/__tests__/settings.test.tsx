@@ -5,7 +5,7 @@ import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { BUDGET_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { addFound, changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
+import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
 import { click, ev, flush, jsonl, panelOpen, render, unmountAll } from './helpers';
 
 // The policy as GET /api/v0/settings/permissions sends it on 0.6's
@@ -255,17 +255,17 @@ describe('the Settings page', () => {
     // Workspace is gone (empty after its settings retired), and Isolation with
     // it: the sandbox and network settings were retired, so there is no group
     // for them. Every other section keeps its place and content.
-    expect(parts).toEqual(['permissions', 'agents', 'config', 'limits', 'instructions', 'advanced']);
+    // Config is hidden for 0.6.10: no part for it.
+    expect(parts).toEqual(['permissions', 'agents', 'limits', 'instructions', 'advanced']);
     // Each group by its short name and one-line subtitle.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => [x.querySelector('.pr-n')!.textContent, x.querySelector('.pr-m2')!.textContent]);
-    expect(heads.slice(0, 4)).toEqual([
+    expect(heads.slice(0, 3)).toEqual([
       ['Sandbox', 'What agents may do in Sandbox sessions'],
       ['Agents', 'What agents may do through AgentBus'],
-      ['Config', 'Settings, skills and MCP servers each session gets'],
       ['Limits', 'How much agents may ask for'],
     ]);
     // No OS differences anywhere on the page.
-    for (const g of ['permissions', 'agents', 'config', 'limits']) {
+    for (const g of ['permissions', 'agents', 'limits']) {
       await pick(container, `[data-part="${g}"]`);
       expect(container.textContent).not.toMatch(/macOS|Linux|Mac\b/);
     }
@@ -286,7 +286,6 @@ describe('the Settings page', () => {
     const groups: Record<string, string[]> = {
       permissions: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
       agents: ['agent_api.apply'],
-      config: ['home_files'],
       limits: ['limits.max_depth', 'limits.max_jobs_per_turn', 'limits.max_jobs_per_tree', 'limits.max_cost_usd_per_tree'],
     };
     for (const [g, keys] of Object.entries(groups)) {
@@ -436,23 +435,53 @@ describe('the Settings page', () => {
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ limits: { max_depth: 4 } });
   });
 
-  it('shows the home files under Config, with its lines, and saves them into home_files', async () => {
+  it('the parts list has no Config, and nothing of it shows on any page', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    expect(container.querySelector('[data-part="config"]')).toBeNull();
+    expect(container.textContent).not.toContain('Config');
+    for (const part of ['permissions', 'agents', 'limits', 'instructions', 'advanced']) {
+      await pick(container, `[data-part="${part}"]`);
+      expect(container.querySelector('[data-key="home_files"]')).toBeNull();
+      expect(container.querySelector('textarea[name="home_files"]')).toBeNull();
+      expect(container.textContent).not.toContain('Copied from your home');
+      expect(container.textContent).not.toContain("Copied into each session's home");
+      expect(container.textContent).not.toContain('Use my config');
+    }
+  });
+
+  it('a save of another group never sends home_files, and keeps what the service holds', async () => {
+    const { api, state } = fakeApi();
+    state.policy = { ...state.policy, home_files: ['~/.aws/config'] } as Policy;
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    for (const [part, key, name] of [['permissions', 'forbid', 'sandbox'], ['limits', 'limits.max_depth', 'limits']] as const) {
+      await pick(container, `[data-part="${part}"]`);
+      const el = container.querySelector(`[name="${key}"]`);
+      await setValue(el, key === 'forbid' ? 'git push\nrm' : '4');
+      await click(button(container, `Save ${name}`));
+      await flush();
+    }
+    expect(api.patchPolicy).toHaveBeenCalledTimes(2);
+    for (const [change] of api.patchPolicy.mock.calls) expect(change).not.toHaveProperty('home_files');
+    expect(state.policy.home_files).toEqual(['~/.aws/config']);
+  });
+
+  it('home_files is still editable in Advanced', async () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="config"]');
-    expect(container.querySelector('[data-key="home_files"] .pg-ctl-n')!.textContent).toBe('Copied from your home');
-    expect(container.textContent).toContain("Copied into each session's home at each turn. Sign-ins are never copied.");
-    // A source without the route offers no button.
-    expect(button(container, 'Use my config')).toBeUndefined();
-    await setValue(container.querySelector('textarea[name="home_files"]'), '~/.aws/config\n\n~/.gitconfig');
-    expect(container.querySelector('[data-part="config"]')!.textContent).toContain('Unsaved');
-    await click(button(container, 'Save config'));
+    await pick(container, '[data-part="advanced"]');
+    const area = container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement;
+    expect(JSON.parse(area.value)).toHaveProperty('home_files');
+    const edited = JSON.parse(area.value);
+    edited.home_files = ['~/.aws/config', '~/.gitconfig'];
+    await setValue(area, JSON.stringify(edited));
+    await click(button(container, 'Save policy'));
     await flush();
-    expect(api.patchPolicy.mock.calls[0]).toEqual([{ home_files: ['~/.aws/config', '~/.gitconfig'] }, '"3"']);
-    expect(state.policy).toMatchObject({ forbid: ['git push'], home_files: ['~/.aws/config', '~/.gitconfig'] });
-    expect(container.textContent).toContain('Saved.');
-    expect(container.querySelector('[data-part="config"]')!.textContent).not.toContain('Unsaved');
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ home_files: ['~/.aws/config', '~/.gitconfig'] });
+    expect(state.policy.home_files).toEqual(['~/.aws/config', '~/.gitconfig']);
   });
 
   it('refuses a stale write and says so', async () => {
@@ -496,8 +525,8 @@ describe('the Settings page', () => {
     await flush();
     await pick(container, '[data-part="instructions"]');
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Draft, not saved.');
-    await pick(container, '[data-part="config"]');
-    await setValue(container.querySelector('textarea[name="home_files"]'), '~/.aws/config');
+    await pick(container, '[data-part="limits"]');
+    await setValue(container.querySelector('input[name="limits.max_depth"]'), '5');
     await pick(container, '[data-part="permissions"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     await click(button(container, 'Save sandbox'));
@@ -506,9 +535,9 @@ describe('the Settings page', () => {
     await pick(container, '[data-part="instructions"]');
     expect((container.querySelector('textarea[name="instructions"]') as HTMLTextAreaElement).value).toBe('Draft, not saved.');
     expect(api.getInstructions).toHaveBeenCalledTimes(1);
-    await pick(container, '[data-part="config"]');
-    expect((container.querySelector('textarea[name="home_files"]') as HTMLTextAreaElement).value).toBe('~/.aws/config');
-    expect(state.policy.home_files).toEqual([]);
+    await pick(container, '[data-part="limits"]');
+    expect((container.querySelector('input[name="limits.max_depth"]') as HTMLInputElement).value).toBe('5');
+    expect((state.policy as { limits: { max_depth: number } }).limits.max_depth).toBe(2);
     // The page read the state again: the header shows when the settings changed.
     expect(container.textContent).toContain('Last changed');
   });
@@ -699,65 +728,6 @@ describe('the Settings page', () => {
 
   // Folder is the isolation key in two choices: "none" is Your folder, any
   // other value a copy made that way, its method a detail of A copy.
-
-  describe('Use my config', () => {
-    it('is hidden from the page even when the source can find config, and home_files stays editable', async () => {
-      const f = fakeApi();
-      const api = { ...f.api, findConfig: vi.fn(async () => ({ paths: [] })) };
-      const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
-      await flush();
-      await pick(container, '[data-part="config"]');
-      expect(button(container, 'Use my config')).toBeUndefined();
-      expect(container.textContent).not.toContain('Use my config');
-      expect(container.querySelector('textarea[name="home_files"]')).not.toBeNull();
-    });
-
-    it('adds and keeps paths as a list, one each', () => {
-      expect(addFound('~/a\n\n~/b\n', [{ path: '~/b', kind: 'file' }, { path: ' ~/c ', kind: 'folder' }, { path: '~/c', kind: 'folder' }, { path: '', kind: 'file' }, { path: '~/d/', kind: 'folder', over: true }])).toEqual({
-        text: '~/a\n~/b\n~/c',
-        added: ['~/c'],
-      });
-      expect(addFound('', [])).toEqual({ text: '', added: [] });
-    });
-
-    // The route is per folder: it asks with the first folder GET /api/v0/folders lists, on its machine.
-    it('asks the home of the first folder\'s machine, and says which machine when there are several', async () => {
-      const src = new LiveDataSource({ baseUrl: 'http://127.0.0.1:8787', token: 'tok' });
-      const asked: string[] = [];
-      const serve = (folders: unknown[], reply: () => Response) =>
-        vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-          asked.push(input);
-          if (input.endsWith('/api/v0/folders')) return new Response(JSON.stringify({ folders }), { status: 200 });
-          return reply();
-        }));
-      const files = [{ path: '~/.claude/settings.json', kind: 'file', size: 123 }];
-      const ok = () => new Response(JSON.stringify({ folder: 'fld_0123456789abcdef', machine: 'con_0000000000000001', files }), { status: 200 });
-      const up = { ref: 'fld_0123456789abcdef', name: 'app', machine: 'con_0000000000000001', runner: 'up' };
-
-      // One machine (the usual up): no machine named.
-      serve([up, { ref: 'fld_1111111111111111', name: 'web', machine: 'con_0000000000000001', runner: 'up' }], ok);
-      expect(await src.findConfig()).toEqual({ paths: files });
-      expect(asked).toEqual([
-        'http://127.0.0.1:8787/api/v0/folders',
-        'http://127.0.0.1:8787/api/v0/folders/fld_0123456789abcdef/home-files?machine=con_0000000000000001',
-      ]);
-      // Several machines: the first folder's, by name.
-      serve([up, { ref: 'fld_2222222222222222', name: 'vm-app', machine: 'con_0000000000000002', runner: 'vm' }], ok);
-      expect(await src.findConfig()).toEqual({ paths: files, from: 'up' });
-      // No folders yet.
-      serve([], ok);
-      await expect(src.findConfig()).rejects.toThrow('Add a folder first; AgentBus looks in the home of the machine that holds it.');
-      // The API's own words: no runner holds it, the runner could not list, offline.
-      serve([up], () => new Response(JSON.stringify({ error: 'No runner holds that folder.' }), { status: 404 }));
-      await expect(src.findConfig()).rejects.toThrow(/^No runner holds that folder\.$/);
-      serve([up], () => new Response(JSON.stringify({ error: 'the runner is offline' }), { status: 503 }));
-      await expect(src.findConfig()).rejects.toThrow(/^the runner is offline$/);
-      // An older control without the route.
-      serve([up], () => new Response('404 page not found\n', { status: 404 }));
-      await expect(src.findConfig()).rejects.toThrow('This AgentBus cannot list your config: 404 page not found');
-      vi.unstubAllGlobals();
-    });
-  });
 
   it('saves the instructions', async () => {
     const { api, state } = fakeApi();

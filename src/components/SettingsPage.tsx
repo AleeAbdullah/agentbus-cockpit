@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  addFound,
   Compaction,
   changeOf,
   flatPolicy,
@@ -20,7 +19,7 @@ import { APIKey, OpenRouterKey } from "./OpenRouterKey";
 import { SubscriptionList } from "../types";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
-import { KEPT, LOADING, PRODUCT } from "../words";
+import { KEPT, PRODUCT } from "../words";
 
 // The Settings page (/settings): AgentBus's settings, one global set for every machine.
 // Every setting of the policy is a plain control, in groups (Sandbox, Config, Limits); then the instructions every turn gets, the subscriptions, and the whole policy as JSON (Advanced). Each
@@ -106,13 +105,16 @@ interface Group {
   lead?: string;
   controls: Control[];
   side: string[];
+  // Not shown: no part in the left column and no page. Its keys are never
+  // saved from here, so a save of another group cannot touch them.
+  hidden?: boolean;
 }
 
-// Use my config is hidden for 0.6.10: on the person's own computer a normal
-// turn uses the real home, so it does nothing. The code stays; home_files
-// stays editable here and in Advanced.
-const SHOW_USE_MY_CONFIG = false;
-
+// The Config group (home_files, "Copied from your home") is hidden for 0.6.10,
+// side notes and all: on the person's own computer a normal turn uses the real
+// home, so copying files from it does nothing. The key stays in the service and
+// stays editable in Advanced. What replaces it is the 0.6.11 settings redo's
+// decision.
 const GROUPS: Group[] = [
   {
     id: "permissions",
@@ -158,6 +160,7 @@ const GROUPS: Group[] = [
   },
   {
     id: "config",
+    hidden: true,
     name: "Config",
     sub: "Settings, skills and MCP servers each session gets",
     controls: [
@@ -188,6 +191,8 @@ const GROUPS: Group[] = [
   },
 ];
 
+// The groups shown: a hidden group has no part and no page.
+const SHOWN = GROUPS.filter((g) => !g.hidden);
 const CONTROLS = GROUPS.flatMap((g) => g.controls);
 
 // A control's draft: text for a list or a number, a boolean for a switch,
@@ -432,7 +437,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 
   // What each part holds that is not saved: its draft against what was read.
   const dirty: Partial<Record<Part, boolean>> = {};
-  for (const g of GROUPS) {
+  for (const g of SHOWN) {
     const { change, errors } = groupChange(g);
     dirty[g.id] = !!loaded && (Object.keys(change).length > 0 || Object.keys(errors).length > 0);
   }
@@ -443,7 +448,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   dirtyRef.current = dirty;
 
   // The left column: the parts, each saved on its own. Advanced is last.
-  const parts: [Part, string, string][] = GROUPS.map((g) => [g.id, g.name, g.sub]);
+  const parts: [Part, string, string][] = SHOWN.map((g) => [g.id, g.name, g.sub]);
   parts.push(["instructions", "Instructions", "What every turn is told"]);
   if (subscriptions) parts.push(["subscriptions", "Subscriptions", "Sign-ins and API keys every turn uses"]);
   parts.push(["advanced", "Advanced", "The whole policy, as JSON"]);
@@ -518,34 +523,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 
   const set = (key: string, v: string | boolean) => setDraft((cur) => ({ ...cur, [key]: v }));
 
-  // Use my config: the usual config paths found on the folder's machine,
-  // added to the list as unsaved changes. What it last said, beside it.
-  const [finding, setFinding] = useState(false);
-  const [found, setFound] = useState<{ ok: boolean; text: string; over?: string[] } | null>(null);
-  const useMyConfig = async () => {
-    if (!api.findConfig || finding) return;
-    setFinding(true);
-    setFound(null);
-    try {
-      const got = await api.findConfig();
-      // The list as it is now: the person may have typed while it looked.
-      const { text, added } = addFound(String(draftRef.current.home_files ?? ""), got.paths);
-      if (added.length > 0) set("home_files", text);
-      const from = got.from ? ` from ${got.from}` : "";
-      const over = got.paths.filter((f) => f.over).map((f) => `${f.path} is too big to copy (over 10,000 files or 64 MiB).`);
-      setFound({
-        ok: true,
-        text: added.length > 0 ? `Added ${plural(added.length, "path")}${from}. Save to keep them.` : `Nothing new found${from}.`,
-        over,
-      });
-    } catch (err) {
-      setFound({ ok: false, text: (err as Error).message });
-    } finally {
-      setFinding(false);
-    }
-  };
-
-  // control is one setting: its name, the control, and its one plain line.
   const control = (c: Control, error?: string) => {
     const d = draft[c.key];
     let input: React.ReactNode;
@@ -593,40 +570,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         );
         break;
     }
-    const home = c.key === "home_files";
     return (
       <React.Fragment key={c.key}>
       {c.head && <div className="pg-ctl-h">{c.head}</div>}
       <div className="pg-ctl" data-key={c.key}>
-        {home && SHOW_USE_MY_CONFIG && api.findConfig && (
-          <span className="pg-find">
-            <Button kind="secondary" small className="pg-find-btn" disabled={finding} onClick={useMyConfig}>
-              {finding ? LOADING : "Use my config"}
-            </Button>
-            {found &&
-              (found.ok ? (
-                <span className="nd-note" data-found>
-                  {found.text}
-                </span>
-              ) : (
-                <Notice kind="error" inline>
-                  <span data-found>{found.text}</span>
-                </Notice>
-              ))}
-            {found?.over?.map((t) => (
-              <span className="pg-why" data-over key={t}>
-                {t}
-              </span>
-            ))}
-          </span>
-        )}
         <span className="pg-ctl-n">{c.name}</span>
         <span className="pg-note">{c.line}</span>
         {c.more && <span className="nd-note">{c.more}</span>}
         {input}
-        {home && (
-          <span className="nd-note">Copied into each session&apos;s home at each turn. Sign-ins are never copied.</span>
-        )}
         {error && (
           <Notice kind="error" inline>
             {error}
@@ -639,7 +590,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 
   let main: React.ReactNode;
   let side: React.ReactNode;
-  const group = GROUPS.find((g) => g.id === part);
+  const group = SHOWN.find((g) => g.id === part);
   if (group) {
     const { errors } = groupChange(group);
     const can = Object.keys(errors).length === 0;

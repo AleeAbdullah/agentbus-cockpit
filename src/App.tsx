@@ -1054,7 +1054,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       patchPolicy: (change, etag) => d.patchPolicy!(change, etag),
       getInstructions: () => d.getInstructions!(),
       putInstructions: (t, etag) => d.putInstructions!(t, etag),
-      findConfig: d.findConfig ? () => d.findConfig!() : undefined,
       getCompaction: d.getCompaction ? () => d.getCompaction!() : undefined,
       putCompaction: d.putCompaction ? (c, etag) => d.putCompaction!(c, etag) : undefined,
     };
