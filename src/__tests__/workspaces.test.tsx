@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RunnersPage } from '../components/RunnersPage';
 import { CLOSE_WAITING, hasUnapplied, UNAPPLIED, WorkspacesApi } from '../components/Workspaces';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { CloseState, RunnerInfo, WorkspaceRow } from '../types';
 import type { WorkspaceOutcome } from '../data/outcome';
-import { click, flush, render, unmountAll } from './helpers';
+import { click, flush, render, unmountAll, MachinesView } from './helpers';
 
 const now = Date.now();
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -48,7 +47,7 @@ const api = (
 });
 
 const page = async (a: WorkspacesApi) => {
-  const r = await render(<RunnersPage runners={runners} error={null} onBack={() => {}} workspaces={a} />);
+  const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} workspaces={a} />);
   await flush();
   return r;
 };
@@ -96,7 +95,7 @@ describe('workspaces on a runner’s page', () => {
     const close = vi.fn(async (id: string): Promise<CloseState> => ({ state: 'queued', event: `ev_${id}` }));
     const a: WorkspacesApi = { list: vi.fn(async () => more), close };
     const taskOf = (w: string) => ({ ws_new: 'Fix the login page', ws_old: 'Write the release notes' })[w];
-    const r = await render(<RunnersPage runners={runners} error={null} onBack={() => {}} workspaces={a} taskOf={taskOf} />);
+    const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} workspaces={a} taskOf={taskOf} />);
     await flush();
     const cell = (id: string, sel: string) => row(r.container, id).querySelector(sel)!.textContent;
     expect(cell('ws_new', '.ws-task')).toBe('Fix the login page');
@@ -231,7 +230,7 @@ describe('workspaces on a runner’s page', () => {
   });
 
   it('shows no workspaces for a source without them', async () => {
-    const r = await render(<RunnersPage runners={runners} error={null} onBack={() => {}} />);
+    const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} />);
     expect(table(r.container)).toBeNull();
   });
 });

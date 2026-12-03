@@ -2,6 +2,7 @@ import React, { act, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
+import { MachinesProps, useMachines } from '../components/MachinesTab';
 
 let n = 0;
 // A minimal event. Time advances one second per call so durations are stable.
@@ -179,3 +180,15 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
   if (!opt) throw new Error(`no option ${value} in ${name}`);
   await click(opt);
 }
+
+// The Machines tab of Settings alone, for a test: its list (the machines and
+// the queue) and the picked machine, as the page lays them out.
+export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = ({ onBack: _onBack, ...p }) => {
+  const mv = useMachines(p);
+  return (
+    <div id="page">
+      <div className="pg-main">{mv.list}</div>
+      <div className="pg-side">{mv.detail}</div>
+    </div>
+  );
+};

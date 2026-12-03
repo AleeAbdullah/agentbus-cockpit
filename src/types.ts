@@ -307,7 +307,16 @@ export interface Harness {
   version?: string;
   signed_in?: boolean;
   access?: AccessOption[];
+  // What AgentBus always turns off in this harness, in every mode, as the
+  // registry entry says it: each a short line, such as "its own subagents",
+  // with whether it can. Read for the Agents tab of Settings; the cockpit names
+  // no vendor of its own. Absent from a service that does not say.
+  always_off?: AlwaysOff[];
 }
+
+// One thing a harness always has turned off (GET /api/v0/harnesses,
+// always_off). A plain string is the thing alone.
+export type AlwaysOff = string | { what?: string; name?: string; why?: string; can?: boolean; cannot?: boolean; text?: string };
 
 // One harness as one runner last probed it (GET /api/v0/runners).
 export interface RunnerHarness {
@@ -315,6 +324,11 @@ export interface RunnerHarness {
   found: boolean;
   version?: string;
   signed_in?: boolean;
+  // yes, no or unknown: the CLI's own login on that machine, which a plan
+  // turn uses. reason says why it is unknown; since, when it took this value.
+  login?: string;
+  since?: string;
+  reason?: string;
 }
 
 // One machine's runner, from GET /api/v0/runners: one row per machine.
@@ -333,6 +347,19 @@ export interface RunnerInfo {
   // When it first enrolled, and how many turns it runs at once.
   enrolled?: string;
   capacity?: number;
+  // Its turns at once is a value set on its row (true), or the machine's own
+  // default, half its CPUs, 2 to 8 (false).
+  capacity_set?: boolean;
+  // Its delegated turns: how many it runs at once, runs now, and waits.
+  delegated?: { at_once: number; busy: number; waiting: number };
+  // When control last heard its report still stands.
+  reported_at?: string;
+  inventory?: { turns?: { total: number }; folder_jobs?: { total: number }; cpus?: number };
+  // Set when it speaks an older runner protocol: it runs an older AgentBus.
+  older_protocol?: number;
+  // How it makes a copy, as it reported: whether it can use an overlay, and
+  // why not.
+  copies?: { overlay?: boolean | string; overlay_why?: string };
   labels: string[];
   // From its report; absent before its first one.
   os?: string;
@@ -414,6 +441,10 @@ export interface RunRequest {
   prompt: string;
   model?: string;
   idempotency_key?: string;
+  // Called once when the machine starts checking a typed folder (the
+  // workspace POST answered 202), so a form can show the folder as checking.
+  // Never sent.
+  onChecking?: () => void;
 }
 
 // One folder of a session in several: a listed folder by its reference, or
@@ -744,12 +775,17 @@ export interface ConnectView {
 }
 export interface SubscriptionState {
   harness: string;
-  connected: boolean;
+  // Absent since 0.6.11: a plan turn uses the tool's own login on its
+  // machine, and control holds none.
+  connected?: boolean;
+  // A token file a Connect kept on control before 0.6.11 is still there,
+  // last written then. Never read; removed only on the person's click.
+  left_at?: string;
   connected_at?: string;
   expires_at?: string;
   // Control renews the token itself before it expires (codex).
   renews?: boolean;
-  expired: boolean;
+  expired?: boolean;
   // Why it cannot be used, when it cannot.
   error?: string;
   connect?: ConnectView;
@@ -901,6 +937,9 @@ export interface DataSource {
   approveMachine?(id: string, code: string): Promise<void>;
   refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
+  // PUT /api/v0/runners/{id}/turns-at-once: a machine's turns at once, 1 to
+  // 64, or null for its own default. Answers the runner as it is now.
+  setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;
   // The commands waiting for a person (GET /api/v0/approvals): the gateway held
   // a command on the ask list, or one on none of the lists under the ask
   // default, and recorded it. null when the service has no such route.
@@ -935,6 +974,9 @@ export interface DataSource {
   // PUT and DELETE /api/v0/subscriptions/<name>/key for a vendor's API key.
   setAPIKey?(name: string, key: string): Promise<void>;
   removeAPIKey?(name: string): Promise<void>;
+  // DELETE /api/v0/subscriptions/{harness}: removes the token file a Connect
+  // left on control before 0.6.11. Only on the person's click.
+  removeStoredToken?(harness: string): Promise<void>;
   removeOpenRouterKey?(): Promise<void>;
   // The settings routes (/api/v0/settings), for the Settings page.
   getSettings?(): Promise<Versioned<SettingsInfo>>;

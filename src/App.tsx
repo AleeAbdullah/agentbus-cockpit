@@ -6,7 +6,6 @@ import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
 import { AppsPage, AppsApi } from './components/AppsPage';
-import { RunnersPage } from './components/RunnersPage';
 import { RUNNERS_PAGE_POLL_MS, useRunners } from './components/RunnersList';
 import { usePage } from './page';
 import { Loading } from './components/Notice';
@@ -18,6 +17,7 @@ import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
 import { SubscriptionApi } from './components/ConnectStep';
+import { KeysApi } from './components/OpenRouterKey';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, REVIEW_REQUEST, refusedTooBig } from './components/Changes';
@@ -64,7 +64,6 @@ import {
 // without them shows the cockpit at that address instead.
 function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp && d.removeApp);
-  if (page === 'runners') return !!(d.readRunners || d.listRunners);
   if (page === 'settings') return !!(d.getSettings && d.getPolicy && d.patchPolicy && d.getInstructions && d.putInstructions);
   return false;
 }
@@ -325,7 +324,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Reads the subscriptions again now, while the cockpit shows them.
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
   // Settings opens on Subscriptions when an agent's sign-in dot sent it.
-  const [settingsAtSubs, setSettingsAtSubs] = useState(false);
   // An agent's name for a screen: a saved agent's, else its harness's.
   const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
   // Archive is a view the person toggles: hidden by default, shown with "Show
@@ -1071,22 +1069,28 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource]);
   const openApps = appsApi ? () => goPage('apps') : undefined;
-  // The Settings link opens Settings on its first part; an agent's sign-in
-  // dot opens it on Subscriptions, the one place to connect. Absent when the
-  // source has no Settings page or keeps no subscriptions.
-  const openSettings = () => {
-    setSettingsAtSubs(false);
-    goPage('settings');
-  };
-  const openSignIn =
-    settingsApi && subscriptionApi
-      ? () => {
-          setSettingsAtSubs(true);
-          goPage('settings');
-        }
-      : undefined;
+  // The Settings link opens Settings on its first tab. Absent when the
+  // source has no Settings page.
+  const openSettings = () => goPage('settings');
+  // An agent on a plan opens Machines, where each machine's login is; one on
+  // a key opens Keys.
+  const openSignIn = settingsApi ? (a: SavedAgent) => goPage('settings', a.access === 'subscription' ? '#machines' : '#keys') : undefined;
+  // The Keys tab: the keys control holds, plan usage, old token files.
+  const keysApi = useMemo<KeysApi | undefined>(() => {
+    const d = dataSource;
+    if (!d.listSubscriptions) return undefined;
+    return {
+      list: () => d.listSubscriptions!(),
+      setKey: d.setOpenRouterKey ? (k) => d.setOpenRouterKey!(k) : undefined,
+      removeKey: d.removeOpenRouterKey ? () => d.removeOpenRouterKey!() : undefined,
+      setAPIKey: d.setAPIKey ? (n, k) => d.setAPIKey!(n, k) : undefined,
+      removeAPIKey: d.removeAPIKey ? (n) => d.removeAPIKey!(n) : undefined,
+      removeStoredToken: d.removeStoredToken ? (h) => d.removeStoredToken!(h) : undefined,
+    };
+  }, [dataSource]);
+
   // The sign-in dot beside the agent picker near Send.
-  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, subs)} onOpen={openSignIn} />;
+  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, subs)} onOpen={openSignIn && (() => openSignIn(a))} />;
   const loadRunners = useMemo(
     () =>
       dataSource.readRunners
@@ -1096,10 +1100,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           : undefined,
     [dataSource]
   );
-  // The runners, read for the online count beside the Runners link and for
-  // the Runners page, with the machines waiting for approval; read often
-  // while the Runners page is shown.
-  const runners = useRunners(loadRunners, page === 'runners' ? RUNNERS_PAGE_POLL_MS : undefined);
+  // The runners, with the machines waiting for approval; read often while
+  // Settings is shown, whose Machines tab lists them.
+  const runners = useRunners(loadRunners, page === 'settings' ? RUNNERS_PAGE_POLL_MS : undefined);
   const runnerActions = useMemo(() => {
     const d = dataSource;
     if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
@@ -1153,7 +1156,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     },
     [allSessions, wsMachines, homeMachine]
   );
-  const runnersOnline = runners.runners ? runners.runners.filter((r) => r.online).length : undefined;
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.
   const [version, setVersion] = useState<VersionInfo | null>(null);
@@ -1656,36 +1658,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       <AppsPage
         api={appsApi!}
         onBack={() => goPage('cockpit')}
-        onRunners={loadRunners ? () => goPage('runners') : undefined}
         onSettings={settingsApi ? openSettings : undefined}
-        runnersOnline={runnersOnline}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
-      />
-    );
-  }
-  if (pageShown && page === 'runners') {
-    return (
-      <RunnersPage
-        taskOf={taskOfWorkspace}
-        commands={commands?.all}
-        onStopCommand={commands?.stop}
-        runners={runners.runners}
-        error={runners.error}
-        pending={runners.pending}
-        reload={runners.reload}
-        actions={runnerActions}
-        workspaces={workspacesApi}
-        folders={folders}
-        queue={queueView ? { turns: queueView.turns, error: queueView.error, titleOf } : undefined}
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onRunners={loadRunners ? () => goPage('runners') : undefined}
-        onSettings={settingsApi ? openSettings : undefined}
-        runnersOnline={runnersOnline}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
         streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
@@ -1700,17 +1673,32 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         api={settingsApi!}
         onBack={() => goPage('cockpit')}
         onApps={openApps}
-        onRunners={loadRunners ? () => goPage('runners') : undefined}
         onSettings={settingsApi ? openSettings : undefined}
-        runnersOnline={runnersOnline}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
         streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
-        subscriptions={subscriptionApi}
-        atSubscriptions={settingsAtSubs}
-        noAgentYet={canKeepAgents && savedAgents?.length === 0}
+        keys={keysApi}
+        harnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
+        machines={
+          loadRunners
+            ? {
+                runners: runners.runners,
+                error: runners.error,
+                pending: runners.pending,
+                reload: runners.reload,
+                actions: runnerActions,
+                setTurnsAtOnce: dataSource.setTurnsAtOnce ? (id, n) => dataSource.setTurnsAtOnce!(id, n) : undefined,
+                workspaces: workspacesApi,
+                folders,
+                taskOf: taskOfWorkspace,
+                commands: commands?.all,
+                onStopCommand: commands?.stop,
+                queue: queueView ? { turns: queueView.turns, error: queueView.error, titleOf } : undefined,
+              }
+            : undefined
+        }
       />
     );
   }
@@ -1749,8 +1737,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
         onEditAgent={canKeepAgents && dataSource.updateAgent ? (a) => setAgentsDialog({ edit: a }) : undefined}
         onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
-        onRunners={loadRunners ? () => goPage('runners') : undefined}
-        runnersOnline={runnersOnline}
         version={version ? versionLabel(version) : undefined}
         onApps={openApps}
         onSettings={settingsApi ? openSettings : undefined}

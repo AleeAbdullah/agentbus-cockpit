@@ -5,14 +5,13 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMMAND_ENDED, CommandLine, OUTPUT_KEPT } from '../components/CommandLine';
 import { ConvoColumn } from '../components/ConvoColumn';
-import { RunnersPage } from '../components/RunnersPage';
 import { WorkspacesApi } from '../components/Workspaces';
 import { commandEnd, commandIds, CommandsView, shortLine, useCommands } from '../data/commands';
 import { askedType, askedWork } from '../data/askedWork';
 import { ApiCommand, ApiOn, QueueSource, TurnsClient } from '../data/jobs';
 import { buildTurns, createEmptyUsage } from '../data/turns';
 import { RunnerInfo, SessionDetail, WorkspaceRow } from '../types';
-import { click, ev, flush, render, unmountAll } from './helpers';
+import { click, ev, flush, render, unmountAll, MachinesView } from './helpers';
 
 const now = Date.now();
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
@@ -180,7 +179,7 @@ describe('a machine’s commands on the Runners page', () => {
     ];
     const onStop = vi.fn(async () => 'stopping' as const);
     const r = await render(
-      <RunnersPage runners={runners} error={null} onBack={() => {}} workspaces={api} taskOf={(w) => (w === 'ws_a' ? 'Fix the gate' : undefined)} commands={commands} onStopCommand={onStop} />
+      <MachinesView runners={runners} error={null} onBack={() => {}} workspaces={api} taskOf={(w) => (w === 'ws_a' ? 'Fix the gate' : undefined)} commands={commands} onStopCommand={onStop} />
     );
     await flush();
     const ids = () => [...r.container.querySelectorAll('table.rn-commands tr[data-command]')].map((x) => x.getAttribute('data-command'));

@@ -11,9 +11,7 @@ interface ColumnFootProps {
   // pages, each absent when the source does not have it.
   onCockpit?: () => void;
   onApps?: () => void;
-  onRunners?: () => void;
   onSettings?: () => void;
-  runnersOnline?: number;
   // The AgentBus card: its build, the live dot, where the data comes from, and
   // Disconnect.
   version?: string;
@@ -32,9 +30,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
   current,
   onCockpit,
   onApps,
-  onRunners,
   onSettings,
-  runnersOnline,
   version,
   sourceLabel = '',
   streamUp,
@@ -46,9 +42,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
       current={current}
       onCockpit={onCockpit}
       onApps={onApps}
-      onRunners={onRunners}
       onSettings={onSettings}
-      runnersOnline={runnersOnline}
       version={version}
     />
     <div className="bus-card">

@@ -25,6 +25,10 @@ export function signInOf(agent: SavedAgent, subs: SubscriptionList | null | unde
   if (agent.access === 'subscription') {
     if (!subs) return undefined;
     const s = subs.subscriptions.find((x) => x.harness === agent.harness);
+    // Since 0.6.11 a plan turn uses the tool's own login on its machine, and
+    // the list says nothing of a connection: each machine's login is on the
+    // Machines tab, so no dot here.
+    if (s && s.connected === undefined && s.expired === undefined) return undefined;
     const h = harnessName(agent.harness);
     if (s?.expired) return { ok: false, title: `${h}'s sign-in expired — open Settings to connect again` };
     if (s?.connected) return { ok: true, title: `${h} is connected` };

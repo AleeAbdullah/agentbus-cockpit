@@ -57,6 +57,11 @@ export interface LiveDataSourceConfig {
   // How long an open stream may stay silent before it counts as gone and is
   // opened again. The service sends a ping every 15 seconds; default 45000.
   idleMs?: number;
+  // A typed folder's check (POST /api/v0/workspaces answered 202): how often
+  // the same POST is sent again, and how long before the cockpit gives up.
+  // Defaults 500 and 30000.
+  folderCheckPollMs?: number;
+  folderCheckTimeoutMs?: number;
 }
 
 interface Snapshot {
@@ -136,6 +141,8 @@ export class LiveDataSource implements DataSource {
   private retryBaseMs: number;
   private retryMaxMs: number;
   private idleMs: number;
+  private folderCheckPollMs: number;
+  private folderCheckTimeoutMs: number;
 
   constructor(config: LiveDataSourceConfig = {}) {
     this.baseUrl = config.baseUrl || 'http://127.0.0.1:8787';
@@ -143,6 +150,8 @@ export class LiveDataSource implements DataSource {
     this.retryBaseMs = config.retryBaseMs ?? 1000;
     this.retryMaxMs = config.retryMaxMs ?? 30000;
     this.idleMs = config.idleMs ?? 45000;
+    this.folderCheckPollMs = config.folderCheckPollMs ?? 500;
+    this.folderCheckTimeoutMs = config.folderCheckTimeoutMs ?? 30000;
   }
 
   private headers(accept = 'application/json'): Record<string, string> {
@@ -512,6 +521,16 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
+  // DELETE /api/v0/subscriptions/<harness>: 204. Removes the token file a
+  // Connect left on control before 0.6.11; nothing left is not an error.
+  async removeStoredToken(harness: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(await apiError(res));
+  }
+
   // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
   // on control, or the one already running.
   async connectSubscription(harness: string): Promise<ConnectView> {
@@ -689,11 +708,18 @@ export class LiveDataSource implements DataSource {
     }
   }
 
-  // POST /api/v0/workspaces: the folder (or folder_ref) and the mode. The
-  // runner checks the folder here, so a bad one is refused at this call, before
-  // any session exists. Returns the workspace's id.
+  // POST /api/v0/workspaces: the folder (or folder_ref) and the mode. Returns
+  // the workspace's id, once it exists.
+  //
+  // A typed path is checked by its machine's runner first. The service then
+  // answers 202 {job, machine, state: "checking", workspace}: that workspace id
+  // does not exist yet, so it is never used. The same POST, with the same
+  // idempotency_key, is sent again every folderCheckPollMs until it answers
+  // 201 (the workspace, made) or 400 (the check's refusal, thrown as the
+  // service's words). A typed path therefore always carries a key; one is
+  // made here when the request has none. req.onChecking is called once, on the
+  // first 202. A folder_ref alone answers 201 at once, as before.
   async createWorkspace(req: SessionSetup): Promise<string> {
-    const key = req.idempotency_key;
     const wsBody: Record<string, unknown> = {};
     if (req.folders && req.folders.length > 1) wsBody.folders = req.folders;
     else if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
@@ -702,9 +728,33 @@ export class LiveDataSource implements DataSource {
     // The mode is sent explicitly, so the record carries the person's choice:
     // direct, copy or sandbox (the older sandbox true/false is not sent).
     wsBody.mode = req.mode ?? 'copy';
+    const typed = 'folder' in wsBody || 'folders' in wsBody;
+    const key = req.idempotency_key || (typed ? newKey() : undefined);
     if (key) wsBody.idempotency_key = key;
-    const ws = await this.send<{ workspace: string }>('POST', '/api/v0/workspaces', wsBody);
-    return ws.workspace;
+
+    const deadline = Date.now() + this.folderCheckTimeoutMs;
+    let told = false;
+    for (;;) {
+      const res = await fetch(`${this.baseUrl}/api/v0/workspaces`, {
+        method: 'POST',
+        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(wsBody),
+      });
+      if (res.status !== 202) {
+        if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+        const ws = (await res.json()) as { workspace: string };
+        return ws.workspace;
+      }
+      // 202: the machine is still checking the folder.
+      await res.body?.cancel().catch(() => undefined);
+      if (!told) {
+        told = true;
+        req.onChecking?.();
+      }
+      if (Date.now() + this.folderCheckPollMs > deadline)
+        throw new Error('the machine did not check the folder in time; send it again');
+      await new Promise((r) => setTimeout(r, this.folderCheckPollMs));
+    }
   }
 
   // A new session is three calls in order, each noun created by its own POST
@@ -988,6 +1038,13 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
+  // PUT /api/v0/runners/{id}/turns-at-once: how many delegated turns the
+  // machine runs at once, 1 to 64, or null for its own default. 200 with the
+  // runner; 400 with the API's words for a number out of range.
+  async setTurnsAtOnce(id: string, n: number | null): Promise<RunnerInfo> {
+    return this.send<RunnerInfo>('PUT', `/api/v0/runners/${encodeURIComponent(id)}/turns-at-once`, { turns_at_once: n });
+  }
+
   // GET /api/v0/approvals: the commands waiting for a person.
   async listApprovals(): Promise<HeldApproval[] | null> {
     const res = await fetch(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
@@ -1143,6 +1200,13 @@ export class LiveDataSource implements DataSource {
 
 // The API's own words for a refusal: the body's error (or message) field,
 // else its text, else the status.
+// A fresh idempotency key: a random UUID where the browser offers one.
+function newKey(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c?.randomUUID) return c.randomUUID();
+  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 async function apiError(res: Response): Promise<string> {
   const text = await res.text().catch(() => '');
   try {

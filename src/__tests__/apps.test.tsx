@@ -286,12 +286,12 @@ describe('the Apps page', () => {
 
   it('shows the Apps row as current, with the sibling pages as links', async () => {
     const { api } = fakeApi([def('list_turns')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} onRunners={() => {}} onSettings={() => {}} />);
+    const r = await render(<AppsPage api={api} onBack={() => {}} onSettings={() => {}} />);
     await flush();
     const current = r.container.querySelector('.side-link.pick.on');
     expect(current!.textContent).toContain('Apps');
     const links = [...r.container.querySelectorAll('a.side-link')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Cockpit', 'Runners', 'Settings']);
+    expect(links).toEqual(['Cockpit', 'Settings']);
   });
 });
 

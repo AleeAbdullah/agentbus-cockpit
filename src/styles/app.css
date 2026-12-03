@@ -1352,6 +1352,12 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 /* The history budget on Limits: its own row under the policy limits. */
 .pg-budget { margin-top: 1rem; }
 .pg-budget-in { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.rn-machines { margin-bottom: 1rem; }
+.rn-machines td { vertical-align: middle; }
+.rn-atonce { display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.rn-atonce .pg-num { width: 3.5rem; padding: 0.2rem 0.4rem; }
+.keys-plan { min-width: 12rem; }
+.pg-always-off { margin-top: 1rem; }
 .pg-budget-in .pg-unit { color: var(--ink3); }
 
 /* A command an agent handed to AgentBus (run_command): the shell entry's look,

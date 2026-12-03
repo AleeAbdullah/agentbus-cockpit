@@ -5,19 +5,17 @@ import type { Page } from '../page';
 interface PageFrameProps {
   title: string;
   // current is the page this frame is, so the foot nav leaves its row out.
-  // onBack is the Cockpit row, the way back. onRunners and onSettings open the
+  // onBack is the Cockpit row, the way back. onApps and onSettings open the
   // sibling pages, absent when the source does not have them. The rest feed the
-  // shared foot (ColumnFoot): the Runners count, the Feedback box, and the
-  // AgentBus card (build, live dot, address, Disconnect).
+  // shared foot (ColumnFoot): the Feedback box, and the AgentBus card (build,
+  // live dot, address, Disconnect).
   current: Page;
   // subtitle is a small, muted note just above the column foot, such as when the settings
   // last changed.
   subtitle?: React.ReactNode;
   onBack: () => void;
   onApps?: () => void;
-  onRunners?: () => void;
   onSettings?: () => void;
-  runnersOnline?: number;
   version?: string;
   sourceLabel?: string;
   streamUp?: boolean;
@@ -41,9 +39,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
   subtitle,
   onBack,
   onApps,
-  onRunners,
   onSettings,
-  runnersOnline,
   version,
   sourceLabel,
   streamUp,
@@ -64,9 +60,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
         current={current}
         onCockpit={onBack}
         onApps={onApps}
-        onRunners={onRunners}
         onSettings={onSettings}
-        runnersOnline={runnersOnline}
         version={version}
         sourceLabel={sourceLabel}
         streamUp={streamUp}

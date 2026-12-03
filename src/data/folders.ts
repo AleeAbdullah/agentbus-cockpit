@@ -81,6 +81,14 @@ export interface FolderInfo {
   name: string;
   machine?: string;
   runner?: string;
+  // How a copy of it is made, as its machine reported: the method, the one it
+  // falls back to, since when, and reason (stale, not_reported or
+  // older_agentbus) when the report cannot be trusted now.
+  method?: string;
+  fallback?: string;
+  since?: string;
+  reported_at?: string;
+  reason?: string;
 }
 
 // The folder to show for a turn or session: the folder's name when the API

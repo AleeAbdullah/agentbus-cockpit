@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlanReading, SavedAgent, SubscriptionList } from '../types';
+import { PlanReading, SavedAgent, SubscriptionList, SubscriptionState } from '../types';
 
 // How much of an agent's own plan is left, as one quiet bar and one line.
 // The bar is the longest window (such as the week), with its words in the
@@ -13,7 +13,15 @@ import { PlanReading, SavedAgent, SubscriptionList } from '../types';
 // unknown last), or undefined when there is none.
 export function usageOf(agent: SavedAgent, subs: SubscriptionList | null | undefined): PlanReading[] | undefined {
   if (agent.access !== 'subscription' || !subs) return undefined;
-  const usage = subs.subscriptions.find((s) => s.harness === agent.harness && s.connected)?.usage;
+  // Since 0.6.11 a plan turn uses the tool's own login and connected is
+  // absent; a service before it says false for a subscription not connected.
+  return planOf(subs.subscriptions.find((s) => s.harness === agent.harness && s.connected !== false));
+}
+
+// planOf is one tool's readings, shortest window first, or undefined when
+// there is none.
+export function planOf(sub: SubscriptionState | undefined): PlanReading[] | undefined {
+  const usage = sub?.usage;
   if (!usage || usage.length === 0) return undefined;
   const len = (p: PlanReading) => p.window_minutes || Infinity;
   return [...usage].sort((a, b) => len(a) - len(b));

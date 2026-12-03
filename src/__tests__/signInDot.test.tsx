@@ -132,7 +132,7 @@ describe('the sign-in dot in the cockpit', () => {
     expect(rowDot(r.container, 'or')!.getAttribute('title')).toBe('OpenRouter key is set');
   });
 
-  it('opens Settings on Subscriptions when clicked, without picking the agent', async () => {
+  it('opens Settings on Keys when clicked, without picking the agent', async () => {
     const { src, listSubscriptions } = source();
     const r = await render(<App dataSource={src} />);
     await waitFor(() => rowDot(r.container, 'codex') !== null, 'the dots');
@@ -143,9 +143,11 @@ describe('the sign-in dot in the cockpit', () => {
     await click(rowDot(r.container, 'or'));
     await flush();
     expect(window.location.pathname).toBe('/settings');
-    await waitFor(() => r.container.querySelector('[data-part="subscriptions"]') !== null, 'the Subscriptions part');
-    expect(r.container.querySelector('[data-part="subscriptions"]')!.getAttribute('aria-current')).toBe('true');
-    expect(r.container.querySelector('.pg-main .colhead')!.textContent).toContain('Subscriptions');
+    // An OpenRouter agent's dot opens Keys, where its key is set.
+    expect(window.location.hash).toBe('#keys');
+    await waitFor(() => r.container.querySelector('[data-part="keys"]') !== null, 'the Keys tab');
+    expect(r.container.querySelector('[data-part="keys"]')!.getAttribute('aria-current')).toBe('true');
+    expect(r.container.querySelector('.pg-main .colhead')!.textContent).toContain('Keys');
     // Back on the cockpit, the subscriptions are read again.
     await act(async () => {
       window.history.replaceState(null, '', '/');
@@ -155,23 +157,6 @@ describe('the sign-in dot in the cockpit', () => {
     expect(listSubscriptions.mock.calls.length).toBeGreaterThan(reads);
     expect(r.container.querySelector('#agents [data-agent="or"]')!.classList.contains('on')).toBe(false);
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
-  });
-
-  it('Settings opened directly knows no agent is saved, so a connect hint says to add one', async () => {
-    window.history.replaceState(null, '', '/settings');
-    const { src } = source(SUBS, () => []);
-    src.getHarnesses = async () => [{ name: 'claude', found: true }];
-    src.createAgent = vi.fn();
-    src.connectSubscription = vi.fn(async (harness: string) => ({ harness, state: 'connected' as const, output: [], paste: false }));
-    const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('[data-part="subscriptions"]') !== null, 'the parts');
-    await click(r.container.querySelector('[data-part="subscriptions"]'));
-    await waitFor(() => r.container.querySelector('.connect-step[data-harness="codex"] .cs-connect') !== null, 'the Codex row');
-    await click(r.container.querySelector('.connect-step[data-harness="codex"] .cs-connect'));
-    await waitFor(() => r.container.querySelector('.cs-next') !== null, 'the hint');
-    const hint = r.container.querySelector('.cs-next')!;
-    expect(hint.textContent).toBe('Next: add an agent that uses this sign-in, then start a session.');
-    expect(hint.getAttribute('role')).toBe('status');
   });
 
   it('reads the agents again with the subscriptions on coming back, so a key set in Settings shows', async () => {
@@ -211,7 +196,7 @@ describe('the sign-in dot in the cockpit', () => {
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     });
     await flush();
-    expect(r.container.querySelector('[data-part="permissions"]')!.getAttribute('aria-current')).toBe('true');
+    expect(r.container.querySelector('[data-part="sandbox"]')!.getAttribute('aria-current')).toBe('true');
   });
 
   it('shows the picked agent’s dot beside the picker near Send, and follows the pick', async () => {

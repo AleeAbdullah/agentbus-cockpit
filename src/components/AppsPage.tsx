@@ -26,9 +26,7 @@ interface AppsPageProps {
   api: AppsApi;
   onBack: () => void;
   // The foot nav targets, passed to PageFrame. The Apps row is left out here.
-  onRunners?: () => void;
   onSettings?: () => void;
-  runnersOnline?: number;
   version?: string;
   sourceLabel?: string;
   streamUp?: boolean;
@@ -55,9 +53,7 @@ const SKELETON = `{
 export const AppsPage: React.FC<AppsPageProps> = ({
   api,
   onBack,
-  onRunners,
   onSettings,
-  runnersOnline,
   version,
   sourceLabel,
   streamUp,
@@ -319,9 +315,7 @@ export const AppsPage: React.FC<AppsPageProps> = ({
         title="Apps"
         current="apps"
         onBack={onBack}
-        onRunners={onRunners}
         onSettings={onSettings}
-        runnersOnline={runnersOnline}
         version={version}
         sourceLabel={sourceLabel}
         streamUp={streamUp}

@@ -4,7 +4,6 @@
 // replies; and a close answers 202 at once, its row staying until the record
 // says the workspace closed, and saying so when it never does.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RunnersPage } from '../components/RunnersPage';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { CLOSE_STALL_MS, WorkspacesApi } from '../components/Workspaces';
 import { askedLine, askedWork } from '../data/askedWork';
@@ -12,7 +11,7 @@ import { ApiOn, ApiTurn, TurnsClient } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage } from '../data/turns';
 import { CloseState, RunnerInfo, SessionDetail, SessionSummary, Turn, WorkspaceRow } from '../types';
-import { click, flush, render, unmountAll } from './helpers';
+import { click, flush, render, unmountAll, MachinesView } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -130,7 +129,7 @@ describe('Close with a 202 reply', () => {
     vi.useFakeTimers({ toFake: ['setInterval'] });
     let rows = open;
     const a: WorkspacesApi = { list: vi.fn(async () => rows), close: vi.fn(async (): Promise<CloseState> => ({ state: 'queued' })) };
-    const r = await render(<RunnersPage runners={runners} error={null} onBack={() => {}} workspaces={a} />);
+    const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} workspaces={a} />);
     await flush();
     await click(r.container.querySelector('.ws-close'));
     await flush();
@@ -147,7 +146,7 @@ describe('Close with a 202 reply', () => {
   it('a close that never runs is said, with Close to ask again, not Closing… for ever', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
     const a: WorkspacesApi = { list: vi.fn(async () => open), close: vi.fn(async (): Promise<CloseState> => ({ state: 'queued' })) };
-    const r = await render(<RunnersPage runners={runners} error={null} onBack={() => {}} workspaces={a} />);
+    const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} workspaces={a} />);
     await flush();
     await click(r.container.querySelector('.ws-close'));
     await flush();

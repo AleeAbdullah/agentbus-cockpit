@@ -57,9 +57,16 @@ function sentBody(svc: { reqs: Req[] }): unknown {
 
 // The body of the last POST /api/v0/workspaces and POST /api/v0/sessions: the
 // first two of the three calls a new session makes.
+// A typed path always carries an idempotency_key (the folder check answers
+// 202 and the same POST is sent again); it is checked to be there, then left
+// out so a test can compare the rest.
 function workspaceBody(svc: { reqs: Req[] }): unknown {
   const posts = svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/workspaces');
-  return posts[posts.length - 1]?.body;
+  const body = posts[posts.length - 1]?.body as Record<string, unknown> | undefined;
+  if (!body || !('folder' in body || 'folders' in body)) return body;
+  expect(typeof body.idempotency_key).toBe('string');
+  const { idempotency_key: _key, ...rest } = body;
+  return rest;
 }
 function sessionBody(svc: { reqs: Req[] }): unknown {
   const posts = svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/sessions');
@@ -1028,6 +1035,67 @@ describe('New session: name, no first message, folders', () => {
     expect(posts(svc)).toEqual([]);
     // No message card anywhere: the failure never reached a conversation.
     expect(r.container.querySelector('.tb.pending')).toBeNull();
+    r.unmount();
+  });
+
+  it('a typed folder the machine is still checking shows as checking; the session starts only after the 201', async () => {
+    let n = 0;
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      // 202 first (the id is the one the workspace will have), then 201.
+      workspaces: () =>
+        ++n === 1
+          ? json({ job: 'fj_1', machine: 'con_1', state: 'checking', workspace: 'ws_later' }, 202)
+          : json({ workspace: 'ws_later', mode: 'copy' }, 201),
+    });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    // Waiting for the check: the folder reads as checking, Start is held, and
+    // no session was asked for.
+    expect(dialog.querySelector('.nd-checking')?.textContent).toBe('The machine is checking the folder…');
+    expect((dialog.querySelector('button.nd-start') as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.querySelector('button.nd-start')?.textContent).toBe('Checking…');
+    expect(sessionBody(svc)).toBeUndefined();
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 600));
+    });
+    await settle();
+    expect(workspacePosts(svc)).toHaveLength(2);
+    expect(r.container.querySelector('.new-dialog')).toBeNull();
+    // The session is made in the 201's workspace when the first message goes.
+    expect(sessionBody(svc)).toBeUndefined();
+    await setValue(r.container.querySelector('#c-reply textarea'), 'go');
+    await submitForm(r.container.querySelector('#c-reply form'));
+    await settle();
+    expect(sessionBody(svc)).toMatchObject({ workspace: 'ws_later' });
+    r.unmount();
+  });
+
+  it('a typed folder the machine refuses after checking shows the refusal; nothing is created', async () => {
+    let n = 0;
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () =>
+        ++n === 1
+          ? json({ job: 'fj_1', machine: 'con_1', state: 'checking', workspace: 'ws_later' }, 202)
+          : json({ error: 'the folder does not exist on that machine' }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/nope');
+    await submitForm(dialog);
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 600));
+    });
+    await settle();
+    const back = r.container.querySelector('.new-dialog')!;
+    expect(back.querySelector('.form-error')?.textContent).toBe('That folder does not exist.');
+    expect(back.querySelector('.nd-checking')).toBeNull();
+    expect(sessionBody(svc)).toBeUndefined();
     r.unmount();
   });
 

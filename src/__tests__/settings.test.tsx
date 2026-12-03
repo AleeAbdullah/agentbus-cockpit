@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { BUDGET_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { alwaysOffLine, BUDGET_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
 import { click, ev, flush, jsonl, panelOpen, render, unmountAll } from './helpers';
@@ -17,8 +17,10 @@ function policy(): Policy {
     forbid: ['git push'],
     isolation: 'auto',
     home_files: [],
-    limits: { max_depth: 2, max_jobs_per_turn: 10, max_jobs_per_tree: 30, max_cost_usd_per_tree: 0 },
+    limits: { max_cost_usd_per_tree: 0 },
     agent_api: { apply: false },
+    workspaces: { put_away_after_minutes: 30 },
+    context: { history_budget: 0.4 },
   };
 }
 
@@ -31,9 +33,14 @@ async function setValue(el: Element | null, value: string) {
   });
 }
 
-// pick opens a part of the page, or anything else by its selector.
+// pick opens a part of the page, or anything else by its selector. A tab is
+// a link: its click is cancelable, as a browser sends it.
 async function pick(c: HTMLElement, sel: string) {
-  await click(c.querySelector(sel));
+  const el = c.querySelector(sel);
+  if (!el) throw new Error('nothing to click');
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+  });
 }
 
 function button(c: HTMLElement, text: string): HTMLButtonElement | undefined {
@@ -138,95 +145,92 @@ describe('the settings routes', () => {
 });
 
 describe('the Settings page', () => {
-  // Every turn uses the subscriptions control keeps: Settings has a part
-  // with a Connect step for each, and none where the service keeps none.
-  it('has a Subscriptions part with a Connect step for each subscription', async () => {
+  // Keys: the keys control holds, plan usage per tool, and each old token
+  // file with Remove. No Connect.
+  it('Keys shows the keys, plan usage and old token files, with no Connect', async () => {
     const { api } = fakeApi();
-    const subs = {
+    const removeStoredToken = vi.fn(async (_h: string) => undefined);
+    let left = true;
+    const keys = {
       list: vi.fn(async () => ({
         subscriptions: [
-          { harness: 'claude', connected: true, expired: false, expires_at: '2027-11-10T00:00:00Z' },
-          { harness: 'codex', connected: false, expired: false },
+          {
+            harness: 'claude',
+            ...(left ? { left_at: '2026-11-20T10:00:00Z' } : {}),
+            usage_known: true,
+            usage: [{ window: '5h', window_minutes: 300, used_percent: 40, read_at: new Date().toISOString() }],
+          },
+          { harness: 'codex', usage_known: false },
         ],
+        api_keys: { anthropic: { set: true }, openrouter: { set: false } },
+        env_keys: {},
       })),
-      connect: vi.fn(),
-      get: vi.fn(),
-      input: vi.fn(),
-    };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} subscriptions={subs} />);
-    await flush();
-    await click(container.querySelector('[data-part="subscriptions"]'));
-    await flush();
-    await flush();
-    const steps = [...container.querySelectorAll('.connect-step')];
-    expect(steps.map((s) => s.getAttribute('data-harness'))).toEqual(['claude', 'codex']);
-    expect(steps.map((s) => s.getAttribute('data-phase'))).toEqual(['connected', 'not-connected']);
-    expect(container.textContent).toContain('Every turn uses the sign-ins and keys set here');
-    // Advanced stays last.
-    const parts = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.getAttribute('data-part'));
-    expect(parts.slice(-2)).toEqual(['subscriptions', 'advanced']);
-
-    const { container: none } = await render(<SettingsPage api={api} onBack={() => {}} />);
-    await flush();
-    expect(none.querySelector('[data-part="subscriptions"]')).toBeNull();
-  });
-
-  // OpenRouter is one of api_keys now, so the vendor-key loop must not render
-  // it a second time beside its own OpenRouter key card.
-  it('shows the OpenRouter key once, not again from the api_keys loop', async () => {
-    const { api } = fakeApi();
-    const subs = {
-      list: vi.fn(async () => ({
-        subscriptions: [{ harness: 'claude', connected: true, expired: false }],
-        api_keys: { anthropic: { set: true }, openrouter: { set: true } },
-      })),
-      connect: vi.fn(),
-      get: vi.fn(),
-      input: vi.fn(),
       setKey: vi.fn(),
       removeKey: vi.fn(),
       setAPIKey: vi.fn(),
       removeAPIKey: vi.fn(),
+      removeStoredToken: vi.fn(async (h: string) => {
+        left = false;
+        await removeStoredToken(h);
+      }),
     };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} subscriptions={subs} />);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
     await flush();
-    await click(container.querySelector('[data-part="subscriptions"]'));
+    await pick(container, '[data-part="keys"]');
     await flush();
     await flush();
     const text = container.textContent ?? '';
-    // The OpenRouter key has its own card; the loop does not add a second,
-    // which would carry the fallback label "openrouter API key".
-    expect(text).not.toContain('openrouter API key');
+    // The OpenRouter key once, then each vendor's.
     expect([...text.matchAll(/OpenRouter key/g)]).toHaveLength(1);
-    // Other vendor keys still show.
+    expect(text).not.toContain('openrouter API key');
     expect(text).toContain('Anthropic API key');
+    // No Connect anywhere.
+    expect(container.querySelector('.connect-step:not(.key-row)')).toBeNull();
+    expect([...container.querySelectorAll('button')].some((b) => /^connect/i.test(b.textContent ?? ''))).toBe(false);
+    // Plan usage per tool: a reading, or not known yet.
+    const plans = container.querySelector('[aria-label="Plan usage"]')!;
+    expect(plans.querySelector('[data-harness="claude"] [role="meter"]')).not.toBeNull();
+    expect(plans.querySelector('[data-harness="codex"]')!.textContent).toContain('not known yet');
+    // Logins link to Machines.
+    expect(container.querySelector('a.keys-machines')!.getAttribute('href')).toBe('/settings#machines');
+    // The old token file: Remove asks first, then removes it, and the group goes.
+    const leftRows = container.querySelector('[aria-label="Old stored tokens"]')!;
+    expect(leftRows.querySelector('[data-harness="claude"]')).not.toBeNull();
+    await click(container.querySelector('.keys-left-remove'));
+    expect(removeStoredToken).not.toHaveBeenCalled();
+    const ask = document.querySelector('[role="alertdialog"]')!;
+    await click([...ask.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
+    await flush();
+    await flush();
+    expect(removeStoredToken).toHaveBeenCalledWith('claude');
+    expect(container.querySelector('[aria-label="Old stored tokens"]')).toBeNull();
   });
 
-  it('a failed read of the subscriptions says why and reads again on Read again', async () => {
+  it('Keys says so on a service that keeps none, and a failed read says why and reads again', async () => {
     const { api } = fakeApi();
-    const subs = {
+    const { container: none } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(none, '[data-part="keys"]');
+    expect(none.textContent).toContain('This service keeps no keys.');
+
+    const keys = {
       list: vi
         .fn()
         .mockRejectedValueOnce(new Error('agentbus answered 502'))
-        .mockResolvedValue({ subscriptions: [{ harness: 'claude', connected: false, expired: false }] }),
-      connect: vi.fn(),
-      get: vi.fn(),
-      input: vi.fn(),
+        .mockResolvedValue({ subscriptions: [], api_keys: { anthropic: { set: false } } }),
+      setAPIKey: vi.fn(),
+      removeAPIKey: vi.fn(),
     };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} subscriptions={subs} />);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
     await flush();
-    await click(container.querySelector('[data-part="subscriptions"]'));
+    await pick(container, '[data-part="keys"]');
     await flush();
     expect(container.textContent).toContain('agentbus answered 502');
-    expect(container.querySelector('.connect-step')).toBeNull();
-    expect(subs.list).toHaveBeenCalledTimes(1);
     await click(button(container, 'Read again'));
     await flush();
     await flush();
-    // Read again, then each Connect step reads its own row.
-    expect(subs.list.mock.calls.length).toBeGreaterThan(1);
     expect(container.textContent).not.toContain('agentbus answered 502');
-    expect([...container.querySelectorAll('.connect-step')].map((s) => s.getAttribute('data-harness'))).toEqual(['claude']);
+    expect(container.textContent).toContain('Anthropic API key');
   });
 
   it('shows no versions, but when the settings last changed in the header', async () => {
@@ -247,46 +251,43 @@ describe('the Settings page', () => {
     expect(container.textContent).toContain('Sandbox');
   });
 
-  it('has a plain control for every setting, in groups, and no Grants', async () => {
+  it('has seven tabs, a plain control for every setting, and no Grants', async () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const parts = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.getAttribute('data-part'));
-    // Workspace is gone (empty after its settings retired), and Isolation with
-    // it: the sandbox and network settings were retired, so there is no group
-    // for them. Every other section keeps its place and content.
-    // Config is hidden for 0.6.10: no part for it.
-    expect(parts).toEqual(['permissions', 'agents', 'limits', 'instructions', 'advanced']);
-    // Each group by its short name and one-line subtitle.
+    expect(parts).toEqual(['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced']);
+    // Each tab by its short name and one-line subtitle.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => [x.querySelector('.pr-n')!.textContent, x.querySelector('.pr-m2')!.textContent]);
-    expect(heads.slice(0, 3)).toEqual([
+    expect(heads).toEqual([
       ['Sandbox', 'What agents may do in Sandbox sessions'],
-      ['Agents', 'What agents may do through AgentBus'],
-      ['Limits', 'How much agents may ask for'],
+      ['Agents', 'What agents may do, in every mode'],
+      ['Limits', 'How much agents may spend'],
+      ['Machines', 'The machines that run turns'],
+      ['Context', 'What every turn is told and carries'],
+      ['Keys', 'API keys and plan usage'],
+      ['Advanced', 'The whole policy, as JSON'],
     ]);
     // No OS differences anywhere on the page.
-    for (const g of ['permissions', 'agents', 'limits']) {
+    for (const g of parts) {
       await pick(container, `[data-part="${g}"]`);
       expect(container.textContent).not.toMatch(/macOS|Linux|Mac\b/);
     }
-    // No sandbox or network control remains.
-    expect(container.querySelector('[data-part="isolation"]')).toBeNull();
-    expect(container.querySelector('[data-key="sandbox.mode"]')).toBeNull();
-    expect(container.querySelector('[data-key="network.contain"]')).toBeNull();
     expect(container.querySelector('[data-part="grants"]')).toBeNull();
     expect(container.textContent).not.toContain('Grants');
-    expect(container.querySelector('[data-part="workspace"]')).toBeNull();
+    expect(container.querySelector('[data-part="config"]')).toBeNull();
     // Every key of the policy has a control, and each control a key. The
-    // permissions rules split into a Commands box and a Tools box per list,
-    // but both halves write the one stored list, so the policy key counts once.
-    // isolation (the backend) is kept, but only in Advanced (his call, 0.5.7):
-    // every conversation works in a copy.
-    const advancedOnly = ['isolation'];
+    // rules split into a Commands box and a Tools box per list, but both
+    // halves write the one stored list, so the policy key counts once.
+    // isolation and home_files are in Advanced only.
+    const advancedOnly = ['isolation', 'home_files'];
     expect([...SETTINGS_CONTROLS].sort()).toEqual(Object.keys(flatPolicy(policy())).filter((k) => !advancedOnly.includes(k)).sort());
     const groups: Record<string, string[]> = {
-      permissions: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
-      agents: ['agent_api.apply'],
-      limits: ['limits.max_depth', 'limits.max_jobs_per_turn', 'limits.max_jobs_per_tree', 'limits.max_cost_usd_per_tree'],
+      sandbox: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
+      agents: ['agent_api.apply', 'always_off'],
+      limits: ['limits.max_cost_usd_per_tree'],
+      machines: ['workspaces.put_away_after_minutes'],
+      context: ['context.history_budget', 'instructions'],
     };
     for (const [g, keys] of Object.entries(groups)) {
       await pick(container, `[data-part="${g}"]`);
@@ -295,19 +296,37 @@ describe('the Settings page', () => {
       // Each has a name and one plain line.
       for (const x of shown) {
         expect(x.querySelector('.pg-ctl-n')!.textContent).not.toBe('');
-        expect(x.querySelector('.pg-note')!.textContent).toMatch(/\.$/);
+        expect(x.querySelector('.pg-note')!.textContent).not.toBe('');
       }
     }
+    // The three count limits retired: only cost per request tree is left.
+    await pick(container, '[data-part="limits"]');
+    expect(container.querySelector('input[name="limits.max_depth"]')).toBeNull();
+    expect((container.querySelector('input[name="limits.max_cost_usd_per_tree"]') as HTMLInputElement).value).toBe('0');
     // The rules split into a Commands group and a Tools group.
-    await pick(container, '[data-part="permissions"]');
-    // The tab is Sandbox, and says in one line whom its rules are for.
-    expect(container.querySelector('[data-part="permissions"] .pg-tab-n, [data-part="permissions"]')!.textContent).toContain('Sandbox');
+    await pick(container, '[data-part="sandbox"]');
     expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply only to Sandbox sessions. Direct and Copy sessions have none.');
     expect(container.textContent).not.toContain('Permissions');
     expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['Commands', 'Tools']);
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
-    await pick(container, '[data-part="limits"]');
-    expect((container.querySelector('input[name="limits.max_depth"]') as HTMLInputElement).value).toBe('2');
+    // The Refuse box for tools offers no subagent placeholder: subagents are
+    // off in every mode.
+    expect((container.querySelector('textarea[name="forbid.tool"]') as HTMLTextAreaElement).placeholder).toBe('');
+    // Agents may apply is on Agents, not Sandbox.
+    expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
+  });
+
+  it('leaves out a setting the service does not have', async () => {
+    const { api, state } = fakeApi();
+    delete (state.policy as Record<string, unknown>).context;
+    delete (state.policy as Record<string, unknown>).workspaces;
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="context"]');
+    expect(container.querySelector('[data-key="context.history_budget"]')).toBeNull();
+    expect(container.querySelector('textarea[name="instructions"]')).not.toBeNull();
+    await pick(container, '[data-part="machines"]');
+    expect(container.querySelector('[data-key="workspaces.put_away_after_minutes"]')).toBeNull();
   });
 
   it('puts Agents may apply and the always-allowed line in the Agents group, true in every mode', async () => {
@@ -318,7 +337,7 @@ describe('the Settings page', () => {
     expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply to every turn, in every mode.');
     expect(container.querySelector('[data-key="agent_api.apply"]')!.textContent).toContain('in every mode');
     expect(container.textContent).toContain('Agents may always read, list agents, start, review, stop and rename');
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
     expect(container.textContent).not.toContain('Agents may always read');
   });
@@ -327,7 +346,7 @@ describe('the Settings page', () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     const t = container.textContent!;
     expect(t).toContain('with the default rules nothing is held.');
     expect(t).toContain('held for you only when you narrow Allow');
@@ -343,12 +362,12 @@ describe('the Settings page', () => {
     state.policy.allow = ['go test', 'tool:list_turns', 'tool:get_turn'];
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     // Commands box: the plain command. Tools box: the tool rules without tool:.
     expect((container.querySelector('textarea[name="allow"]') as HTMLTextAreaElement).value).toBe('go test');
     expect((container.querySelector('textarea[name="allow.tool"]') as HTMLTextAreaElement).value).toBe('list_turns\nget_turn');
     // A mixed list read back is not an unsaved change.
-    expect(container.querySelector('[data-part="permissions"]')!.textContent).not.toContain('Unsaved');
+    expect(container.querySelector('[data-part="sandbox"]')!.textContent).not.toContain('Unsaved');
     // Add a tool in the Tools box (no prefix typed) and save.
     await setValue(container.querySelector('textarea[name="allow.tool"]'), 'list_turns\nget_turn\nmcp_github_*');
     await click(button(container, 'Save sandbox'));
@@ -369,14 +388,14 @@ describe('the Settings page', () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     // forbid starts ['git push']: commands box 'git push', tools box empty.
-    await setValue(container.querySelector('textarea[name="forbid.tool"]'), 'tool:subagent\nedit');
+    await setValue(container.querySelector('textarea[name="forbid.tool"]'), 'tool:web_fetch\nedit');
     await click(button(container, 'Save sandbox'));
     await flush();
     // Both land as one tool: prefix, so the gateway matches them.
-    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ forbid: ['git push', 'tool:subagent', 'tool:edit'] });
-    expect(state.policy.forbid).toEqual(['git push', 'tool:subagent', 'tool:edit']);
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ forbid: ['git push', 'tool:web_fetch', 'tool:edit'] });
+    expect(state.policy.forbid).toEqual(['git push', 'tool:web_fetch', 'tool:edit']);
   });
 
   // The rule for every control: a save writes only the keys the person
@@ -386,7 +405,7 @@ describe('the Settings page', () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     await click(button(container, 'Save sandbox'));
     await flush();
@@ -422,66 +441,18 @@ describe('the Settings page', () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="limits"]');
-    await setValue(container.querySelector('input[name="limits.max_depth"]'), '1.5');
-    expect(container.querySelector('[data-key="limits.max_depth"] .form-error')!.textContent).toBe('A whole number, 0 or more.');
-    expect(button(container, 'Save limits')!.disabled).toBe(true);
-    await setValue(container.querySelector('input[name="limits.max_depth"]'), '-1');
-    expect(button(container, 'Save limits')!.disabled).toBe(true);
-    await setValue(container.querySelector('input[name="limits.max_depth"]'), '4');
-    expect(container.querySelector('[data-key="limits.max_depth"] .form-error')).toBeNull();
-    await click(button(container, 'Save limits'));
+    await pick(container, '[data-part="machines"]');
+    const at = 'workspaces.put_away_after_minutes';
+    await setValue(container.querySelector(`input[name="${at}"]`), '1.5');
+    expect(container.querySelector(`[data-key="${at}"] .form-error`)!.textContent).toBe('A whole number, 0 or more.');
+    expect(button(container, 'Save machines')!.disabled).toBe(true);
+    await setValue(container.querySelector(`input[name="${at}"]`), '-1');
+    expect(button(container, 'Save machines')!.disabled).toBe(true);
+    await setValue(container.querySelector(`input[name="${at}"]`), '45');
+    expect(container.querySelector(`[data-key="${at}"] .form-error`)).toBeNull();
+    await click(button(container, 'Save machines'));
     await flush();
-    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ limits: { max_depth: 4 } });
-  });
-
-  it('the parts list has no Config, and nothing of it shows on any page', async () => {
-    const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
-    await flush();
-    expect(container.querySelector('[data-part="config"]')).toBeNull();
-    expect(container.textContent).not.toContain('Config');
-    for (const part of ['permissions', 'agents', 'limits', 'instructions', 'advanced']) {
-      await pick(container, `[data-part="${part}"]`);
-      expect(container.querySelector('[data-key="home_files"]')).toBeNull();
-      expect(container.querySelector('textarea[name="home_files"]')).toBeNull();
-      expect(container.textContent).not.toContain('Copied from your home');
-      expect(container.textContent).not.toContain("Copied into each session's home");
-      expect(container.textContent).not.toContain('Use my config');
-    }
-  });
-
-  it('a save of another group never sends home_files, and keeps what the service holds', async () => {
-    const { api, state } = fakeApi();
-    state.policy = { ...state.policy, home_files: ['~/.aws/config'] } as Policy;
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
-    await flush();
-    for (const [part, key, name] of [['permissions', 'forbid', 'sandbox'], ['limits', 'limits.max_depth', 'limits']] as const) {
-      await pick(container, `[data-part="${part}"]`);
-      const el = container.querySelector(`[name="${key}"]`);
-      await setValue(el, key === 'forbid' ? 'git push\nrm' : '4');
-      await click(button(container, `Save ${name}`));
-      await flush();
-    }
-    expect(api.patchPolicy).toHaveBeenCalledTimes(2);
-    for (const [change] of api.patchPolicy.mock.calls) expect(change).not.toHaveProperty('home_files');
-    expect(state.policy.home_files).toEqual(['~/.aws/config']);
-  });
-
-  it('home_files is still editable in Advanced', async () => {
-    const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
-    await flush();
-    await pick(container, '[data-part="advanced"]');
-    const area = container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement;
-    expect(JSON.parse(area.value)).toHaveProperty('home_files');
-    const edited = JSON.parse(area.value);
-    edited.home_files = ['~/.aws/config', '~/.gitconfig'];
-    await setValue(area, JSON.stringify(edited));
-    await click(button(container, 'Save policy'));
-    await flush();
-    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ home_files: ['~/.aws/config', '~/.gitconfig'] });
-    expect(state.policy.home_files).toEqual(['~/.aws/config', '~/.gitconfig']);
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { put_away_after_minutes: 45 } });
   });
 
   it('refuses a stale write and says so', async () => {
@@ -489,7 +460,7 @@ describe('the Settings page', () => {
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     state.info.version = 9; // changed elsewhere
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     await click(button(container, 'Save sandbox'));
     await flush();
@@ -523,21 +494,21 @@ describe('the Settings page', () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="instructions"]');
+    await pick(container, '[data-part="context"]');
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Draft, not saved.');
     await pick(container, '[data-part="limits"]');
-    await setValue(container.querySelector('input[name="limits.max_depth"]'), '5');
-    await pick(container, '[data-part="permissions"]');
+    await setValue(container.querySelector('input[name="limits.max_cost_usd_per_tree"]'), '3');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     await click(button(container, 'Save sandbox'));
     await flush();
     expect(state.policy.forbid).toEqual(['git push', 'rm']);
-    await pick(container, '[data-part="instructions"]');
+    await pick(container, '[data-part="context"]');
     expect((container.querySelector('textarea[name="instructions"]') as HTMLTextAreaElement).value).toBe('Draft, not saved.');
     expect(api.getInstructions).toHaveBeenCalledTimes(1);
     await pick(container, '[data-part="limits"]');
-    expect((container.querySelector('input[name="limits.max_depth"]') as HTMLInputElement).value).toBe('5');
-    expect((state.policy as { limits: { max_depth: number } }).limits.max_depth).toBe(2);
+    expect((container.querySelector('input[name="limits.max_cost_usd_per_tree"]') as HTMLInputElement).value).toBe('3');
+    expect((state.policy.limits as Record<string, number>).max_cost_usd_per_tree).toBe(0);
     // The page read the state again: the header shows when the settings changed.
     expect(container.textContent).toContain('Last changed');
   });
@@ -549,7 +520,7 @@ describe('the Settings page', () => {
     // An Advanced draft, then a Permissions save under it.
     await pick(container, '[data-part="advanced"]');
     await setValue(container.querySelector('textarea[name="policy"]'), JSON.stringify({ ...policy(), forbid: ['git push', 'rm'] }));
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="ask"]'), 'git pull');
     await click(button(container, 'Save sandbox'));
     await flush();
@@ -563,14 +534,14 @@ describe('the Settings page', () => {
     expect(state.policy.ask).toEqual(['git pull']);
     expect(state.policy.forbid).toEqual(['git push', 'rm']);
     // A group draft, then an Advanced save of another key in that group.
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="allow"]'), 'go test');
     await pick(container, '[data-part="advanced"]');
     await setValue(container.querySelector('textarea[name="policy"]'), JSON.stringify({ ...state.policy, forbid: ['x'] }));
     await click(button(container, 'Save policy'));
     await flush();
     expect(state.policy.forbid).toEqual(['x']);
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     expect((container.querySelector('textarea[name="allow"]') as HTMLTextAreaElement).value).toBe('go test');
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('x');
     await click(button(container, 'Save sandbox'));
@@ -585,25 +556,25 @@ describe('the Settings page', () => {
     await flush();
     const dirty = () => [...container.querySelectorAll('.pg-list [data-part]')].filter((x) => x.querySelector('.pr-dirty')).map((x) => x.getAttribute('data-part'));
     expect(dirty()).toEqual([]);
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     expect(button(container, 'Save sandbox')!.disabled).toBe(true);
     expect(container.querySelector('.pg-dirty')).toBeNull();
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
-    expect(dirty()).toEqual(['permissions']);
+    expect(dirty()).toEqual(['sandbox']);
     expect(container.querySelector('.pg-main .pg-dirty')!.textContent).toBe('Unsaved changes');
     expect(button(container, 'Save sandbox')!.disabled).toBe(false);
     // Put back as it was: nothing to save again.
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push');
     expect(dirty()).toEqual([]);
     expect(button(container, 'Save sandbox')!.disabled).toBe(true);
-    await pick(container, '[data-part="instructions"]');
-    expect(button(container, 'Save instructions')!.disabled).toBe(true);
+    await pick(container, '[data-part="context"]');
+    expect(button(container, 'Save context')!.disabled).toBe(true);
     await setValue(container.querySelector('textarea[name="instructions"]'), 'New words.');
-    expect(dirty()).toEqual(['instructions']);
-    await click(button(container, 'Save instructions'));
+    expect(dirty()).toEqual(['context']);
+    await click(button(container, 'Save context'));
     await flush();
     expect(dirty()).toEqual([]);
-    expect(button(container, 'Save instructions')!.disabled).toBe(true);
+    expect(button(container, 'Save context')!.disabled).toBe(true);
   });
 
   it('asks before leaving with unsaved changes, and stays or leaves on the answer', async () => {
@@ -616,7 +587,7 @@ describe('the Settings page', () => {
     };
     const { container } = await render(<Pages />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     const ask = () => document.querySelector('[role="alertdialog"]');
     // A link's click, as a browser sends it: cancelable, so the page keeps it.
     const back = () =>
@@ -674,7 +645,7 @@ describe('the Settings page', () => {
     };
     const { container } = await render(<Pages />);
     await flush();
-    await pick(container, '[data-part="permissions"]');
+    await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     // The read after the write waits until released.
     let release!: () => void;
@@ -715,13 +686,14 @@ describe('the Settings page', () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('permissions');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
     expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Sandbox');
     expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
     // The policy as saved, nested keys by their dotted path.
     await pick(container, '[data-part="advanced"]');
     const saved = container.querySelector('[aria-label="Saved policy"]')!.textContent!;
-    expect(saved).toContain('limits.max_depth2');
+    expect(saved).toContain('limits.max_cost_usd_per_tree0');
+    expect(saved).toContain('context.history_budget0.4');
     expect(saved).toContain('forbidgit push');
     expect(saved).toContain('home_filesnone');
   });
@@ -729,17 +701,129 @@ describe('the Settings page', () => {
   // Folder is the isolation key in two choices: "none" is Your folder, any
   // other value a copy made that way, its method a detail of A copy.
 
-  it('saves the instructions', async () => {
+  it('no tab shows the home files, and nothing of Config shows anywhere', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    expect(container.querySelector('[data-part="config"]')).toBeNull();
+    expect(container.textContent).not.toContain('Config');
+    for (const part of ['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced']) {
+      await pick(container, `[data-part="${part}"]`);
+      expect(container.querySelector('[data-key="home_files"]')).toBeNull();
+      expect(container.querySelector('textarea[name="home_files"]')).toBeNull();
+      expect(container.textContent).not.toContain('Copied from your home');
+      expect(container.textContent).not.toContain('Use my config');
+    }
+  });
+
+  it('a save of another tab never sends home_files, and keeps what the service holds', async () => {
+    const { api, state } = fakeApi();
+    state.policy = { ...state.policy, home_files: ['~/.aws/config'] } as Policy;
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    for (const [part, key, value] of [['sandbox', 'forbid', 'git push\nrm'], ['limits', 'limits.max_cost_usd_per_tree', '4']] as const) {
+      await pick(container, `[data-part="${part}"]`);
+      await setValue(container.querySelector(`[name="${key}"]`), value);
+      await click(button(container, `Save ${part}`));
+      await flush();
+    }
+    expect(api.patchPolicy).toHaveBeenCalledTimes(2);
+    for (const [change] of api.patchPolicy.mock.calls) expect(change).not.toHaveProperty('home_files');
+    expect(state.policy.home_files).toEqual(['~/.aws/config']);
+  });
+
+  it('home_files is still editable in Advanced', async () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="instructions"]');
+    await pick(container, '[data-part="advanced"]');
+    const area = container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement;
+    const edited = JSON.parse(area.value);
+    edited.home_files = ['~/.aws/config', '~/.gitconfig'];
+    await setValue(area, JSON.stringify(edited));
+    await click(button(container, 'Save policy'));
+    await flush();
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ home_files: ['~/.aws/config', '~/.gitconfig'] });
+    expect(state.policy.home_files).toEqual(['~/.aws/config', '~/.gitconfig']);
+  });
+
+  it('saves the instructions on Context, alone', async () => {
+    const { api, state } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="context"]');
     expect((container.querySelector('textarea[name="instructions"]') as HTMLTextAreaElement).value).toBe('Be brief.');
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Be kind.');
-    await click(button(container, 'Save instructions'));
+    await click(button(container, 'Save context'));
     await flush();
     expect(api.putInstructions).toHaveBeenCalledWith('Be kind.', '"3"');
+    expect(api.patchPolicy).not.toHaveBeenCalled();
     expect(state.instructions).toBe('Be kind.');
+  });
+
+  it('Agents shows Agents may apply, and what each tool always has off, read only', async () => {
+    const { api } = fakeApi();
+    const harnesses = vi.fn(async () => [
+      { name: 'claude', label: 'Claude Code', found: true, always_off: [{ what: 'its own subagents' }] },
+      { name: 'codex', label: 'Codex', found: true, always_off: ['its own subagents', 'ChatGPT apps and plugins'] },
+      { name: 'agy', label: 'Antigravity', found: true, always_off: [{ what: 'its own subagents', can: false }] },
+      { name: 'opencode', label: 'OpenCode', found: true },
+    ]);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} harnesses={harnesses} />);
+    await flush();
+    await pick(container, '[data-part="agents"]');
+    await flush();
+    const box = container.querySelector('textarea[name="always_off"]') as HTMLTextAreaElement;
+    expect(box.readOnly).toBe(true);
+    expect(box.disabled).toBe(true);
+    expect(box.value.split('\n')).toEqual([
+      'Claude Code: its own subagents',
+      'Codex: its own subagents',
+      'Codex: ChatGPT apps and plugins',
+      'Antigravity: its own subagents. Cannot be turned off.',
+    ]);
+    // A service that does not say leaves the field empty.
+    const { container: bare } = await render(<SettingsPage api={api} onBack={() => {}} harnesses={async () => [{ name: 'claude', found: true }]} />);
+    await flush();
+    await pick(bare, '[data-part="agents"]');
+    await flush();
+    expect((bare.querySelector('textarea[name="always_off"]') as HTMLTextAreaElement).value).toBe('');
+    // Agents may apply saves only its key.
+    await click(container.querySelector('[data-key="agent_api.apply"] button, [data-key="agent_api.apply"] [role="switch"]'));
+    await click(button(container, 'Save agents'));
+    await flush();
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ agent_api: { apply: true } });
+  });
+
+  it('writes one line per thing a tool always has off', () => {
+    expect(alwaysOffLine('Codex', 'apps')).toBe('Codex: apps');
+    // S2's why is a full sentence naming the tool: it is the line.
+    expect(alwaysOffLine('Claude Code', { what: 'subagents', why: "Claude Code's own subagents are off in every mode.", can: true })).toBe(
+      "Claude Code's own subagents are off in every mode."
+    );
+  });
+
+  it('opens the tab its address names, and choosing a tab changes the address', async () => {
+    window.history.replaceState(null, '', '/settings#machines');
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('machines');
+    await pick(container, '[data-part="keys"]');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#keys');
+    expect(container.querySelector('.pg-list [data-part="keys"]')!.getAttribute('href')).toBe('/settings#keys');
+    // A new hash opens its tab.
+    await act(async () => {
+      window.history.replaceState(null, '', '/settings#context');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('context');
+    // No name, or one not known, opens Sandbox.
+    window.history.replaceState(null, '', '/settings#nope');
+    const { container: c2 } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    expect(c2.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    window.history.replaceState(null, '', '/');
   });
 });
 
@@ -834,65 +918,42 @@ describe('the Settings page in the app', () => {
 });
 
 
-describe('the history budget on Limits', () => {
-  const compaction = () => {
-    let value = { claude: 0.8, codex: 0.8, opencode: 0.85, gemini: 0.7, budget: 0.4 };
-    let version = 1;
-    const get = vi.fn(async () => ({ value: { ...value }, etag: `"c${version}"` }));
-    const put = vi.fn(async (c: typeof value, etag: string) => {
-      if (etag !== `"c${version}"`) throw new Error('the compaction points changed since you read them');
-      value = { ...c };
-      version++;
-      return { value: { ...value }, etag: `"c${version}"` };
-    });
-    return { get, put };
-  };
-
-  it('shows budget as a share of the window with one plain line, and saves it with every other field as read', async () => {
-    const { api } = fakeApi();
-    const c = compaction();
-    const { container } = await render(<SettingsPage api={{ ...api, getCompaction: c.get, putCompaction: c.put }} onBack={() => {}} />);
+describe('the history budget on Context', () => {
+  it('shows the policy key as a share of the window with one plain line, and saves it like any key', async () => {
+    const { api, state } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="limits"]');
-    await flush();
-    const row = container.querySelector('[data-key="compaction.budget"]')!;
+    await pick(container, '[data-part="context"]');
+    const row = container.querySelector('[data-key="context.history_budget"]')!;
     expect(row.querySelector('.pg-ctl-n')!.textContent).toBe('History budget');
     expect(row.querySelector('.pg-note')!.textContent).toBe(BUDGET_LINE);
-    const input = row.querySelector('input[name="compaction.budget"]') as HTMLInputElement;
+    const input = row.querySelector('input[name="context.history_budget"]') as HTMLInputElement;
     expect(input.value).toBe('40');
-    expect(button(row as HTMLElement, 'Save')!.disabled).toBe(true);
+    expect(button(container, 'Save context')!.disabled).toBe(true);
     // Out of range: said, and not saved.
     await setValue(input, '0');
     expect(row.querySelector('.form-error')!.textContent).toBe('A share from 1 to 100.');
-    expect(button(row as HTMLElement, 'Save')!.disabled).toBe(true);
+    expect(button(container, 'Save context')!.disabled).toBe(true);
     await setValue(input, '30');
-    await click(button(row as HTMLElement, 'Save'));
+    await click(button(container, 'Save context'));
     await flush();
-    expect(c.put).toHaveBeenCalledWith({ claude: 0.8, codex: 0.8, opencode: 0.85, gemini: 0.7, budget: 0.3 }, '"c1"');
-    expect(row.querySelector('[role="status"]')!.textContent).toBe('Saved. The next turn keeps to it.');
+    // Only that key, through the policy; the instructions are not sent.
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ context: { history_budget: 0.3 } });
+    expect(api.putInstructions).not.toHaveBeenCalled();
+    expect((state.policy.context as Record<string, number>).history_budget).toBe(0.3);
   });
 
-  it('is absent on a service without the route', async () => {
-    const { api } = fakeApi();
+  it('saves the budget and the instructions together when both changed', async () => {
+    const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="limits"]');
-    expect(container.querySelector('[data-key="compaction.budget"]')).toBeNull();
-  });
-
-  it('the live source reads and writes /api/v0/settings/compaction with its version', async () => {
-    const calls: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push(`${init?.method ?? 'GET'} ${new URL(url).pathname} ${(init?.headers as Record<string, string>)?.['If-Match'] ?? ''}`.trim());
-      return new Response(JSON.stringify({ budget: 0.5, claude: 0.8 }), { status: 200, headers: { ETag: '"v7"' } });
-    }));
-    try {
-      const src = new LiveDataSource({ baseUrl: 'http://svc', token: 't' });
-      expect(await src.getCompaction()).toEqual({ value: { budget: 0.5, claude: 0.8 }, etag: '"v7"' });
-      await src.putCompaction({ budget: 0.5, claude: 0.8 }, '"v7"');
-      expect(calls).toEqual(['GET /api/v0/settings/compaction', 'PUT /api/v0/settings/compaction "v7"']);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await pick(container, '[data-part="context"]');
+    await setValue(container.querySelector('input[name="context.history_budget"]'), '50');
+    await setValue(container.querySelector('textarea[name="instructions"]'), 'Short.');
+    await click(button(container, 'Save context'));
+    await flush();
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ context: { history_budget: 0.5 } });
+    expect(api.putInstructions.mock.calls[0][0]).toBe('Short.');
+    expect(state.instructions).toBe('Short.');
   });
 });

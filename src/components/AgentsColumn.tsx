@@ -23,11 +23,6 @@ interface AgentsColumnProps {
   onAddAgent?: () => void;
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
-  // Given only when the source lists runners (GET /api/v0/runners): opens
-  // the Runners page. runnersOnline is how many are online; undefined
-  // before the first read.
-  onRunners?: () => void;
-  runnersOnline?: number;
   // Given only when the source serves apps (GET /api/v0/tools): opens the Apps page.
   onApps?: () => void;
   // Given only when the source keeps settings: opens the Settings page.
@@ -37,9 +32,9 @@ interface AgentsColumnProps {
   // The subscriptions control keeps (GET /api/v0/subscriptions), for each
   // agent's sign-in dot and how much of its plan is left; undefined before
   // the first read, null when the service keeps none. onOpenSignIn opens
-  // Settings → Subscriptions.
+  // the Settings tab where the agent's key or login is.
   subscriptions?: SubscriptionList | null;
-  onOpenSignIn?: () => void;
+  onOpenSignIn?: (agent: SavedAgent) => void;
 }
 
 // The Agents column: the saved agents, in the order the service lists them,
@@ -57,8 +52,6 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onAddAgent,
   onEditAgent,
   onRemoveAgent,
-  onRunners,
-  runnersOnline,
   onApps,
   onSettings,
   version,
@@ -92,7 +85,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
             <>
               <span className={`mark ${a.harness}`}>
                 {agentMark(a)}
-                <SignInDot signIn={signInOf(a, subscriptions)} onOpen={onOpenSignIn} />
+                <SignInDot signIn={signInOf(a, subscriptions)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
               </span>
               <span className="ag-t">
                 <b>{a.name}</b>
@@ -153,9 +146,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
       <ColumnFoot
         current="cockpit"
         onApps={onApps}
-        onRunners={onRunners}
         onSettings={onSettings}
-        runnersOnline={runnersOnline}
         version={version}
         sourceLabel={sourceLabel}
         streamUp={streamUp}

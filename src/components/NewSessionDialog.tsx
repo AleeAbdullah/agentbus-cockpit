@@ -247,6 +247,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // you apply) or sandbox (a copy under the permission rules).
   const [mode, setMode] = useState<WorkspaceMode>(lastMode);
   const [starting, setStarting] = useState(false);
+  // The machine is checking a typed folder (the service answered 202).
+  const [checking, setChecking] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -313,6 +315,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
       return;
     }
     setStarting(true);
+    setChecking(false);
     setError(null);
     try {
       const one = wheres[0]!;
@@ -325,8 +328,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
       rememberMode(mode);
-      await onStart({ agent, ...at, mode }, name.trim() || undefined);
+      await onStart({ agent, ...at, mode, onChecking: () => setChecking(true) }, name.trim() || undefined);
     } catch (err) {
+      setChecking(false);
       const msg = (err as Error).message;
       setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
       setStarting(false);
@@ -497,6 +501,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
+        {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
             <WithCode text={error} />
@@ -504,7 +509,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         )}
         <DialogActions>
           <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agents || !machineOk}>
-            {starting ? 'Starting…' : 'Start'}
+            {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>
     </Dialog>

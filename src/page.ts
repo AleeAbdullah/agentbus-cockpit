@@ -1,24 +1,43 @@
-// The cockpit's pages, each at its own address: the cockpit at /, the
-// runners at /runners and the settings at /settings. A page is the path, so
-// Back, reload and a bookmark all work; vite serves index.html for each.
+// The cockpit's pages, each at its own address: the cockpit at /, the apps
+// at /apps and the settings at /settings, each settings tab at its own hash
+// (/settings#machines). A page is the path, so Back, reload and a bookmark
+// all work; vite serves index.html for each. The old /runners address opens
+// /settings#machines.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 
-export type Page = 'cockpit' | 'apps' | 'runners' | 'settings';
+export type Page = 'cockpit' | 'apps' | 'settings';
 
 export const PAGE_PATHS: Record<Page, string> = {
   cockpit: '/',
   apps: '/apps',
-  runners: '/runners',
   settings: '/settings',
 };
 
-// pageOf is the page at path; any other path is the cockpit.
+// The Settings tabs, in order; each is its own address, /settings#<tab>.
+export const SETTINGS_TABS = ['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced'] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+// tabOf is the Settings tab a hash names; none, or a name not known, is
+// Sandbox.
+export function tabOf(hash: string): SettingsTab {
+  const t = hash.replace(/^#/, '');
+  return (SETTINGS_TABS as readonly string[]).includes(t) ? (t as SettingsTab) : 'sandbox';
+}
+
+// pageOf is the page at path; any other path is the cockpit. /runners, the
+// Runners page before it moved into Settings, is Settings.
 export function pageOf(path: string): Page {
   const p = path.replace(/\/+$/, '');
   if (p === '/apps') return 'apps';
-  if (p === '/runners') return 'runners';
-  if (p === '/settings') return 'settings';
+  if (p === '/settings' || p === '/runners') return 'settings';
   return 'cockpit';
+}
+
+// An old /runners link: its address becomes /settings#machines, in place.
+function movedRunners(): void {
+  if (window.location.pathname.replace(/\/+$/, '') === '/runners') {
+    window.history.replaceState(null, '', '/settings#machines');
+  }
 }
 
 // A page with work not yet saved holds a move away: while it has set a
@@ -34,8 +53,11 @@ export function setLeaveGuard(g: LeaveGuard | null): void {
 // usePage is the page on screen and a way to go to another, which adds an
 // entry to the browser's history. A move the leave guard holds does not
 // happen until the guard makes it; Back is undone until then.
-export function usePage(): [Page, (to: Page) => void] {
-  const [page, setPage] = useState<Page>(() => pageOf(window.location.pathname));
+export function usePage(): [Page, (to: Page, hash?: string) => void] {
+  const [page, setPage] = useState<Page>(() => {
+    movedRunners();
+    return pageOf(window.location.pathname);
+  });
   const shown = useRef(page);
   shown.current = page;
   useEffect(() => {
@@ -43,6 +65,7 @@ export function usePage(): [Page, (to: Page) => void] {
     // where Back went, and that move needs no asking.
     let leaving = false;
     const onPop = () => {
+      movedRunners();
       const to = pageOf(window.location.pathname);
       if (leaving) {
         leaving = false;
@@ -64,11 +87,15 @@ export function usePage(): [Page, (to: Page) => void] {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
-  const go = useCallback((to: Page) => {
+  // hash, such as '#machines', opens a Settings tab; a page already on
+  // screen hears it as a hashchange.
+  const go = useCallback((to: Page, hash?: string) => {
     const move = () => {
       const path = PAGE_PATHS[to];
-      if (window.location.pathname !== path) {
-        window.history.pushState(null, '', path);
+      const url = path + (hash ?? '');
+      if (window.location.pathname !== path || (hash !== undefined && window.location.hash !== hash)) {
+        window.history.pushState(null, '', url);
+        if (to === shown.current) window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
       setPage(to);
     };
