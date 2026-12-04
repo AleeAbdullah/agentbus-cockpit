@@ -3,7 +3,8 @@ import React, { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { alwaysOffLine, BUDGET_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { alwaysOffLine, BUDGET_LINE, LEADS, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
 import { click, ev, flush, jsonl, panelOpen, render, unmountAll } from './helpers';
@@ -147,6 +148,41 @@ describe('the settings routes', () => {
 describe('the Settings page', () => {
   // Keys: the keys control holds, plan usage per tool, and each old token
   // file with Remove. No Connect.
+  it('opens every tab with its one lead line, and no tab names another', async () => {
+    const { api } = fakeApi();
+    const keys = {
+      list: vi.fn(async () => ({ subscriptions: [], api_keys: {}, env_keys: {} })),
+      setKey: vi.fn(),
+      removeKey: vi.fn(),
+      setAPIKey: vi.fn(),
+      removeAPIKey: vi.fn(),
+    };
+    const machines = { runners: [], error: null, pending: [], queue: { turns: [], error: null } };
+    const harnesses = async () => [{ name: 'claude', label: 'Claude Code', always_off: ['its own subagents'] }];
+    const { container } = await render(
+      <SettingsPage api={api} onBack={() => {}} keys={keys} machines={machines} harnesses={harnesses as never} />,
+    );
+    await flush();
+    const names: Record<string, string> = {
+      sandbox: 'Sandbox', agents: 'Agents', limits: 'Limits', machines: 'Machines',
+      context: 'Context', keys: 'Keys', advanced: 'Advanced',
+    };
+    for (const tab of SETTINGS_TABS) {
+      await pick(container, `[data-part="${tab}"]`);
+      await flush();
+      const leads = [...container.querySelectorAll('.pg-main .pg-lead')].map((x) => x.textContent);
+      expect(leads, tab).toEqual([LEADS[tab]]);
+      // The tab's own columns, not the tab list or the foot nav.
+      const text = [...container.querySelectorAll('.pg-main, .pg-side')].map((x) => x.textContent).join(' ');
+      for (const other of SETTINGS_TABS.filter((t) => t !== tab)) {
+        expect(new RegExp(`\\b${names[other]}\\b`).test(text), `${tab} names ${names[other]}`).toBe(false);
+      }
+      expect(container.querySelector('.pg-main a[href^="/settings"], .pg-side a[href^="/settings"]'), tab).toBeNull();
+      // A subheader never stands alone.
+      expect(container.querySelectorAll('.pg-main .pg-ctl-h').length, tab).not.toBe(1);
+    }
+  });
+
   it('Keys shows the keys, plan usage and old token files, with no Connect', async () => {
     const { api } = fakeApi();
     const removeStoredToken = vi.fn(async (_h: string) => undefined);
@@ -191,8 +227,8 @@ describe('the Settings page', () => {
     const plans = container.querySelector('[aria-label="Plan usage"]')!;
     expect(plans.querySelector('[data-harness="claude"] [role="meter"]')).not.toBeNull();
     expect(plans.querySelector('[data-harness="codex"]')!.textContent).toContain('not known yet');
-    // Logins link to Machines.
-    expect(container.querySelector('a.keys-machines')!.getAttribute('href')).toBe('/settings#machines');
+    // No line points at another tab.
+    expect(container.querySelector('.pg-main a')).toBeNull();
     // The old token file: Remove asks first, then removes it, and the group goes.
     const leftRows = container.querySelector('[aria-label="Old stored tokens"]')!;
     expect(leftRows.querySelector('[data-harness="claude"]')).not.toBeNull();
@@ -309,9 +345,11 @@ describe('the Settings page', () => {
     expect(container.textContent).not.toContain('Permissions');
     expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['Commands', 'Tools']);
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
-    // The Refuse box for tools offers no subagent placeholder: subagents are
-    // off in every mode.
-    expect((container.querySelector('textarea[name="forbid.tool"]') as HTMLTextAreaElement).placeholder).toBe('');
+    // An empty box says none, never an example that reads as a value; its
+    // default is beside it.
+    expect((container.querySelector('textarea[name="forbid.tool"]') as HTMLTextAreaElement).placeholder).toBe('none');
+    expect(container.querySelector('[data-key="forbid.tool"] .pg-dflt')!.textContent).toBe('(default)');
+    expect(container.querySelector('[data-key="forbid"] .pg-dflt')!.textContent).toBe('(default: none)');
     // Agents may apply is on Agents, not Sandbox.
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
   });
@@ -335,7 +373,7 @@ describe('the Settings page', () => {
     await flush();
     await pick(container, '[data-part="agents"]');
     expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply to every turn, in every mode.');
-    expect(container.querySelector('[data-key="agent_api.apply"]')!.textContent).toContain('in every mode');
+    expect(container.querySelector('[data-key="agent_api.apply"] .pg-dflt')!.textContent).toBe('(default)');
     expect(container.textContent).toContain('Agents may always read, list agents, start, review, stop and rename');
     await pick(container, '[data-part="sandbox"]');
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();

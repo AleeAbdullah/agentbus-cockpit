@@ -109,6 +109,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
   const list = (
     <>
       {waiting.length > 0 && <PendingList pending={waiting} selected={shownPending?.id} onSelect={setPicked} />}
+      <div className="pg-ctl-h">Machines</div>
       {runners === undefined && !error && <p className="empty runners-none">{LOADING}</p>}
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
@@ -205,7 +206,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     }
   }, [cap, base]);
   if (cap === undefined) return <span className="dim">—</span>;
-  const dflt = r.capacity_set === false ? <span className="dim"> default</span> : null;
+  const dflt = r.capacity_set === false ? <span className="dim"> (default)</span> : null;
   if (!set) {
     return (
       <span className="t">
@@ -280,7 +281,7 @@ const PendingList: React.FC<{ pending: PendingMachine[]; selected?: string; onSe
   onSelect,
 }) => (
   <div className="runners rn-pending" aria-label="Waiting for approval">
-    <div className="sub-h">Waiting for approval</div>
+    <div className="pg-ctl-h">Waiting for approval</div>
     {pending.map((p) => {
       const on = selected === p.id;
       return (
@@ -603,8 +604,8 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
   if (!queue) {
     return (
       <div className="rn-queue-all">
-        <div className="sub-h">Queue</div>
-        <p className="f-note first">This service keeps no queue.</p>
+        <div className="pg-ctl-h">Queue</div>
+        <p className="empty">This service keeps no queue.</p>
       </div>
     );
   }
@@ -626,7 +627,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
   );
   return (
     <div className="rn-queue-all">
-      <div className="sub-h">Queue</div>
+      <div className="pg-ctl-h">Queue</div>
       <div>
         {queue.error && <Notice kind="error">{queue.error}</Notice>}
         <div className="tab-sum">
@@ -656,7 +657,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
             </tbody>
           </table>
         )}
-        <div className="sub-h">Running now</div>
+        <div className="pg-ctl-h">Running now</div>
         {running.length > 0 ? (
           <table className="grid rn-queue" aria-label="Running">
             <thead>
@@ -675,7 +676,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
             </tbody>
           </table>
         ) : (
-          <p className="f-note first">No turns running.</p>
+          <p className="empty">No turns running.</p>
         )}
       </div>
     </div>

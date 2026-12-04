@@ -69,7 +69,7 @@ type Kind =
   | { t: "percent" } // a share in (0, 1], typed as a percent
   | { t: "onoff" } // a string key that is "on" or "off", as a switch
   | { t: "seg"; options: [string, string][] }
-  | { t: "list"; placeholder: string; mono?: boolean }
+  | { t: "list"; mono?: boolean }
   | { t: "number"; whole: boolean };
 
 interface Control {
@@ -88,8 +88,12 @@ interface Control {
   // Shown only when the policy read holds the key: a service before it has
   // no such setting.
   optional?: boolean;
-  // A unit after a number, such as "minutes".
+  // A unit after a number, such as "minutes". Never in the name.
   unit?: string;
+  // The value a person who changed nothing has, as the policy holds it
+  // (settings/defaults.go in the framework; the API does not serve it yet,
+  // NEEDS.md). Shown beside the control.
+  dflt: unknown;
 }
 
 // A tool rule is stored in the same list as commands, with this prefix.
@@ -105,8 +109,9 @@ interface Group {
   id: GroupId;
   name: string;
   sub: string;
-  // One plain line above the controls, where the group needs it.
-  lead?: string;
+  // The one plain line every tab opens with: what it holds, and where it
+  // applies. It names no other tab.
+  lead: string;
   controls: Control[];
   side: string[];
 }
@@ -115,26 +120,44 @@ interface Group {
 export const BUDGET_LINE =
   "AgentBus keeps the history it carries into each turn under this share of the model's window, shortening older turns step by step. 100% turns it off.";
 
+// The put-away's one line, under its control on Machines. As the framework
+// does it (queue/putaway.go): after each apply or discard, a copy waits this
+// long; it goes only if nothing used it since and nothing in it is still not
+// applied.
+export const PUT_AWAY_LINE =
+  "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is always kept. 0 keeps every copy.";
+
+// Each tab's lead line, in tab order. Exported for the tests.
+export const LEADS: Record<SettingsTab, string> = {
+  sandbox: "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
+  agents: "These rules apply to every turn, in every mode.",
+  limits: "How much the work from one of your turns may cost.",
+  machines: "The machines that run turns, the turns waiting for them, and how long a copy is kept.",
+  context: "What every turn is told, and how much history it carries.",
+  keys: "The API keys AgentBus adds to calls, and how much of each plan is used.",
+  advanced: "The whole policy as JSON. Only the keys you change are saved.",
+};
+
 const GROUPS: Group[] = [
   {
     id: "sandbox",
     name: "Sandbox",
     sub: "What agents may do in Sandbox sessions",
-    lead: "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
+    lead: LEADS.sandbox,
     controls: [
       // Commands and tools are one stored list each; the Tools boxes hold the
       // same list's entries that carry the TOOL prefix, shown without it.
-      { key: "allow", policyKey: "allow", of: "cmd", name: "Allow", head: "Commands", kind: { t: "list", placeholder: "go test", mono: true },
+      { key: "allow", policyKey: "allow", of: "cmd", name: "Allow", head: "Commands", kind: { t: "list", mono: true }, dflt: ["*", "tool:*"],
         line: "Commands agents may run without asking, one per line." },
-      { key: "ask", policyKey: "ask", of: "cmd", name: "Ask", kind: { t: "list", placeholder: "git push", mono: true },
+      { key: "ask", policyKey: "ask", of: "cmd", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
         line: "Commands that wait for you, one per line." },
-      { key: "forbid", policyKey: "forbid", of: "cmd", name: "Refuse", kind: { t: "list", placeholder: "git push", mono: true },
+      { key: "forbid", policyKey: "forbid", of: "cmd", name: "Refuse", kind: { t: "list", mono: true }, dflt: [],
         line: "Commands they may never run, one per line." },
-      { key: "allow.tool", policyKey: "allow", of: "tool", name: "Allow", head: "Tools", kind: { t: "list", placeholder: "tool:*", mono: true },
+      { key: "allow.tool", policyKey: "allow", of: "tool", name: "Allow", head: "Tools", kind: { t: "list", mono: true }, dflt: ["*", "tool:*"],
         line: "Tools agents may use without asking, one per line." },
-      { key: "ask.tool", policyKey: "ask", of: "tool", name: "Ask", kind: { t: "list", placeholder: "ask_agent", mono: true },
+      { key: "ask.tool", policyKey: "ask", of: "tool", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
         line: "Tools that wait for you, one per line." },
-      { key: "forbid.tool", policyKey: "forbid", of: "tool", name: "Refuse", kind: { t: "list", placeholder: "", mono: true },
+      { key: "forbid.tool", policyKey: "forbid", of: "tool", name: "Refuse", kind: { t: "list", mono: true }, dflt: [],
         line: "Tools they may never use, one per line." },
     ],
     side: [
@@ -148,10 +171,10 @@ const GROUPS: Group[] = [
     id: "agents",
     name: "Agents",
     sub: "What agents may do, in every mode",
-    lead: "These rules apply to every turn, in every mode.",
+    lead: LEADS.agents,
     controls: [
-      { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" },
-        line: "An agent may apply a turn's changes to your folder, in every mode. You always may. Off by default." },
+      { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" }, dflt: false,
+        line: "An agent may apply a turn's changes to your folder. You always may." },
     ],
     side: [
       "Agents may always read, list agents, start, review, stop and rename work within the request they belong to.",
@@ -162,8 +185,9 @@ const GROUPS: Group[] = [
     id: "limits",
     name: "Limits",
     sub: "How much agents may spend",
+    lead: LEADS.limits,
     controls: [
-      { key: "limits.max_cost_usd_per_tree", name: "Cost per request tree (USD)", kind: { t: "number", whole: false },
+      { key: "limits.max_cost_usd_per_tree", name: "Cost per request tree", kind: { t: "number", whole: false }, unit: "USD", dflt: 0,
         line: "What all the work from one of your turns may cost before asking stops. 0 is off." },
     ],
     side: ["A request tree is your turn and all the work asked for from it, at any depth.", "Reaching the limit refuses the next request and says so."],
@@ -172,9 +196,10 @@ const GROUPS: Group[] = [
     id: "machines",
     name: "Machines",
     sub: "The machines that run turns",
+    lead: LEADS.machines,
     controls: [
-      { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", kind: { t: "number", whole: true }, unit: "minutes", optional: true,
-        line: "Minutes a copy whose work is all applied or discarded stays quiet before AgentBus puts it away. 0 is off." },
+      { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", head: "Copies", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
+        line: PUT_AWAY_LINE },
     ],
     side: [],
   },
@@ -182,8 +207,9 @@ const GROUPS: Group[] = [
     id: "context",
     name: "Context",
     sub: "What every turn is told and carries",
+    lead: LEADS.context,
     controls: [
-      { key: "context.history_budget", name: "History budget", kind: { t: "percent" }, unit: "% of the window", optional: true,
+      { key: "context.history_budget", name: "History budget", kind: { t: "percent" }, unit: "% of the window", optional: true, dflt: 0.4,
         line: BUDGET_LINE },
     ],
     side: [],
@@ -599,7 +625,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
             className={c.kind.mono ? "pg-mono" : undefined}
             value={String(d ?? "")}
             onChange={(e) => set(c.key, e.target.value)}
-            placeholder={c.kind.placeholder}
+            placeholder="none"
             spellCheck={false}
             aria-label={c.name}
           />
@@ -618,16 +644,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
             aria-label={c.name}
           />
         );
-        input = c.unit ? (
+        input = (
           <span className="pg-budget-in">
             {box}
-            <span className="pg-unit">{c.unit}</span>
+            {c.unit && <span className="pg-unit">{c.unit}</span>}
+            {dfltMark(c, d)}
           </span>
-        ) : (
-          box
         );
         break;
       }
+    }
+    if (c.kind.t === "switch" || c.kind.t === "onoff") {
+      input = (
+        <span className="pg-budget-in">
+          {input}
+          {dfltMark(c, d)}
+        </span>
+      );
     }
     return (
       <React.Fragment key={c.key}>
@@ -637,6 +670,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         <span className="pg-note">{c.line}</span>
         {c.more && <span className="nd-note">{c.more}</span>}
         {input}
+        {c.kind.t === "list" && dfltMark(c, d)}
         {error && (
           <Notice kind="error" inline>
             {error}
@@ -659,11 +693,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head(group.name, saveBtn(`Save ${group.name.toLowerCase()}`, () => saveGroup(group), can))}
         <div className="colbody pg-body">
+          <p className="pg-note pg-lead">{group.lead}</p>
+          {group.id === "machines" && mv.list}
+          {group.id === "machines" && !machines && <p className="empty">This service keeps no machines.</p>}
           {status}
           {ready && (
             <>
               {note(group.id)}
-              {group.lead && <p className="pg-note pg-lead">{group.lead}</p>}
               {shown.length > 0 && (
                 <fieldset className="pg-edit pg-ctls" disabled={!!busy}>
                   {shown.map((c) => control(c, errors[c.key]))}
@@ -672,7 +708,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
               {group.id === "agents" && <AlwaysOffField load={harnesses} />}
               {group.id === "context" && (
                 <div className="pg-ctls pg-instructions">
-                  <div className="pg-ctl-h">Instructions</div>
                   <div className="pg-ctl" data-key="instructions">
                     <span className="pg-ctl-n">Instructions</span>
                     <span className="pg-note">
@@ -692,22 +727,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
               )}
             </>
           )}
-          {group.id === "machines" && mv.list}
         </div>
       </>
     );
     if (group.id === "machines") {
-      side = mv.detail ?? <ColHead title={machines ? "No machines yet" : "Machines"} />;
-      if (!machines) {
-        side = (
-          <>
-            {head("Machines")}
-            <div className="colbody pg-body">
-              <p className="f-note first">This service keeps no machines.</p>
-            </div>
-          </>
-        );
-      }
+      side = mv.detail ?? (
+        <>
+          {head("Machine")}
+          <div className="colbody pg-body">
+            {machines && <p className="empty">No machine yet.</p>}
+          </div>
+        </>
+      );
     } else {
       side = (
         <>
@@ -729,14 +760,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head("Keys")}
         <div className="colbody pg-body">
-          {keys ? <KeysPart api={keys} /> : <p className="f-note first">This service keeps no keys.</p>}
-          <p className="pg-note keys-logins">
-            Each tool&apos;s own login is on its machine. See{" "}
-            <a href="/settings#machines" className="keys-machines" onClick={follow(() => setPart("machines"))}>
-              Machines
-            </a>
-            .
-          </p>
+          <p className="pg-note pg-lead">{LEADS.keys}</p>
+          {keys ? <KeysPart api={keys} /> : <p className="empty">This service keeps no keys.</p>}
         </div>
       </>
     );
@@ -758,13 +783,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head("Advanced", saveBtn("Save policy", saveAdvanced))}
         <div className="colbody pg-body">
+          <p className="pg-note pg-lead">{LEADS.advanced}</p>
           {status}
           {ready && (
             <>
-              <div className="tab-sum">
-                <b>The whole policy, as JSON</b>
-                <span className="sep">·</span>only the keys you change are saved
-              </div>
               {note("advanced")}
               <textarea
                 name="policy"
@@ -862,6 +884,38 @@ function flatKeys(v: unknown, at = ""): [string, string][] {
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
+// dfltText is a control's default as the person reads it: "30 minutes",
+// "40% of the window", "Off", "*", or "none" for an empty list.
+export function dfltText(c: Control): string {
+  const d = draftOf(c, c.dflt);
+  switch (c.kind.t) {
+    case "switch":
+    case "onoff":
+      return d === true ? "On" : "Off";
+    case "list":
+      return lines(String(d)).join(", ") || "none";
+    case "seg":
+      return String(d);
+    case "number":
+    case "percent":
+      return !c.unit ? String(d) : c.unit.startsWith("%") ? `${d}${c.unit}` : `${d} ${c.unit}`;
+  }
+}
+
+// isDefault says the draft d holds the control's default.
+function isDefault(c: Control, d: string | boolean | undefined): boolean {
+  const def = draftOf(c, c.dflt);
+  if (c.kind.t === "list") return lines(String(d ?? "")).join("\n") === lines(String(def)).join("\n");
+  if (c.kind.t === "number" || c.kind.t === "percent") return String(d ?? "").trim() !== "" && Number(String(d).trim()) === Number(def);
+  return d === def;
+}
+
+// dfltMark is the default beside a control: "(default)" when it holds it,
+// else "(default: 30 minutes)". So an empty box never hides a value.
+function dfltMark(c: Control, d: string | boolean | undefined): React.ReactNode {
+  return <span className="dim pg-dflt">{isDefault(c, d) ? "(default)" : `(default: ${dfltText(c)})`}</span>;
+}
+
 // KeysPart is the Keys tab: the keys control holds (OpenRouter, then each
 // vendor's), plan usage per tool, and each token file a Connect left on
 // control before 0.6.11, with Remove.
@@ -891,7 +945,7 @@ const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
       </Notice>
     );
   if (list === undefined) return <Loading />;
-  if (list === null) return <div className="nd-note">This service keeps no keys.</div>;
+  if (list === null) return <p className="empty">This service keeps no keys.</p>;
   const plans = list.subscriptions.filter((s) => s.usage_known !== undefined || (s.usage && s.usage.length > 0));
   const left = list.subscriptions.filter((s) => s.left_at);
   return (
@@ -908,9 +962,10 @@ const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
             <APIKey key={name} api={api} name={name} />
           ))}
       </div>
+      <div className="pg-ctl-h">Plan usage</div>
+      {plans.length === 0 && <p className="empty keys-plans-none">No plan reported yet.</p>}
       {plans.length > 0 && (
         <>
-          <div className="pg-ctl-h">Plan usage</div>
           <table className="grid keys-plans" aria-label="Plan usage">
             <tbody>
               {plans.map((s) => {

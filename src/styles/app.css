@@ -825,6 +825,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .pg-body > * { flex: none; }
 
 /* The list rows: a name with a count, a quiet line under it; the picked one has the shared .pick look. */
+/* A tab entry is a link (/settings#keys): no underline, theme ink whether visited or not; focus keeps .pick's ring. */
+.pg-list a.prow, .pg-list a.prow:visited, .pg-list a.prow:hover { color: var(--ink); text-decoration: none; }
 .pg-list .prow { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 0.4rem 0.6rem; border-radius: var(--sel-r); }
 .pg-list .prow .pr-n { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: var(--fs-m); font-weight: 600; color: var(--ink); }
 .pg-list .prow .pl-n { font-size: var(--fs-xs); font-weight: 400; color: var(--ink3); }

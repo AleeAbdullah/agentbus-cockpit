@@ -60,6 +60,11 @@ with no console errors. Open it in a browser and look before saying it works.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
+- **Every Settings tab has one shape.** It opens with one lead line: what it holds and where it
+  applies. Subheaders only where a tab holds two or more groups; never one alone. A row is its
+  name, one plain line, the control, its unit after the box (never in the name), then its default:
+  "(default)" or "(default: 30 minutes)". Nothing empty is blank: an empty box shows "none", an
+  empty list one dim line. A tab never names or links to another tab.
 - **Tests live in `src/__tests__/`** and run under Vitest with jsdom.
 
 ## Changes and review
