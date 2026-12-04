@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LayoutGrid, MessageSquare, Monitor, Settings } from 'lucide-react';
+import { LayoutGrid, MessageSquare, Monitor, Server, Settings } from 'lucide-react';
 import { follow, PAGE_PATHS, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
@@ -10,6 +10,7 @@ interface FootNavProps {
   // the row is not shown. onCockpit is the way back from a page.
   onCockpit?: () => void;
   onApps?: () => void;
+  onMachines?: () => void;
   onSettings?: () => void;
   // The AgentBus build, for the Feedback box.
   version?: string;
@@ -19,12 +20,12 @@ interface FootNavProps {
 const NAV_ICONS: Partial<Record<Page, typeof Monitor>> = {
   cockpit: Monitor,
   apps: LayoutGrid,
+  machines: Server,
   settings: Settings,
 };
 
 // FootNav is the one foot nav list, the same rows in the same order on the
-// cockpit and on every page: Cockpit, Apps, Settings, Feedback. The machines
-// are a Settings tab (/settings#machines), with no row here. The page you
+// cockpit and on every page: Cockpit, Apps, Machines, Settings, Feedback. The page you
 // are on stays in its place, marked as current rather than left out, so nothing
 // moves. A page the source does not have is the only row not shown. Feedback
 // opens a small box rather than a page; this owns that box, so the cockpit and
@@ -33,6 +34,7 @@ export const FootNav: React.FC<FootNavProps> = ({
   current,
   onCockpit,
   onApps,
+  onMachines,
   onSettings,
   version,
 }) => {
@@ -62,6 +64,7 @@ export const FootNav: React.FC<FootNavProps> = ({
       <nav className="side-links" aria-label="Pages">
         {row('cockpit', 'Cockpit', onCockpit)}
         {row('apps', 'Apps', onApps)}
+        {row('machines', 'Machines', onMachines)}
         {row('settings', 'Settings', onSettings)}
         <button type="button" className="side-link feedback-link" onClick={() => setFeedback(true)}>
           <MessageSquare className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />

@@ -60,11 +60,18 @@ with no console errors. Open it in a browser and look before saying it works.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
-- **Every Settings tab has one shape.** It opens with one lead line: what it holds and where it
-  applies. Subheaders only where a tab holds two or more groups; never one alone. A row is its
-  name, one plain line, the control, its unit after the box (never in the name), then its default:
-  "(default)" or "(default: 30 minutes)". Nothing empty is blank: an empty box shows "none", an
-  empty list one dim line. A tab never names or links to another tab.
+- **Settings holds only what you set.** Nothing live and nothing read-only. What you watch, such
+  as machines and the queue, is its own page.
+- **One description per thing.** The Settings list shows only each tab's name. A tab has no lead
+  line. Each setting gets one plain line. The right column ("How it applies") is there only where
+  a rule needs explaining, such as Sandbox's Refuse, then Ask, then Allow. Never where it repeats
+  the rows.
+- **Real headings.** Where a tab holds two or more groups, each group's title uses the column
+  title's type, so it reads louder than the rows under it. A tab with one group has no heading.
+- **Every Settings row has one shape.** Its name, its one line, the control, its unit after the
+  box (never in the name), then its default: "(default)" or "(default: 30 minutes)". Nothing empty
+  is blank: an empty box shows "none", an empty list one dim line. A tab never names or links to
+  another tab.
 - **Tests live in `src/__tests__/`** and run under Vitest with jsdom.
 
 ## Changes and review

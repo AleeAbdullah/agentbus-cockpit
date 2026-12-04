@@ -187,7 +187,10 @@ export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = (
   const mv = useMachines(p);
   return (
     <div id="page">
-      <div className="pg-main">{mv.list}</div>
+      <div className="pg-main">
+        {mv.list}
+        {mv.queue}
+      </div>
       <div className="pg-side">{mv.detail}</div>
     </div>
   );

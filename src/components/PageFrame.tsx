@@ -15,6 +15,7 @@ interface PageFrameProps {
   subtitle?: React.ReactNode;
   onBack: () => void;
   onApps?: () => void;
+  onMachines?: () => void;
   onSettings?: () => void;
   version?: string;
   sourceLabel?: string;
@@ -25,8 +26,9 @@ interface PageFrameProps {
   // ColumnFoot, the same as the cockpit's.
   list: React.ReactNode;
   // The middle column (what was picked) and the right one (its detail).
+  // Without side, the middle column takes the width.
   main: React.ReactNode;
-  side: React.ReactNode;
+  side?: React.ReactNode;
 }
 
 // PageFrame is a page of its own beside the cockpit, in the mockup's three
@@ -39,6 +41,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
   subtitle,
   onBack,
   onApps,
+  onMachines,
   onSettings,
   version,
   sourceLabel,
@@ -60,6 +63,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
         current={current}
         onCockpit={onBack}
         onApps={onApps}
+        onMachines={onMachines}
         onSettings={onSettings}
         version={version}
         sourceLabel={sourceLabel}
@@ -68,8 +72,8 @@ export const PageFrame: React.FC<PageFrameProps> = ({
         disconnectLabel={disconnectLabel}
       />
     </aside>
-    <main className="pg-main">{main}</main>
-    <section className="pg-side">{side}</section>
+    <main className={`pg-main${side ? '' : ' wide'}`}>{main}</main>
+    {side && <section className="pg-side">{side}</section>}
   </div>
 );
 

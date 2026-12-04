@@ -3,7 +3,7 @@ import { PendingMachine, RunnerInfo, RunnersRead } from '../types';
 
 // How often the list is read again: the online count stays current.
 export const RUNNERS_POLL_MS = 30_000;
-// How often while Settings is shown (its Machines tab), so a machine that
+// How often while the Machines page is shown, so a machine that
 // runs agentbus join shows up while the person waits to approve it.
 export const RUNNERS_PAGE_POLL_MS = 3_000;
 

@@ -14,10 +14,10 @@ import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
 import { harnessName, LOADING, STATE } from '../words';
 
-// The Machines tab of Settings (/settings#machines), which was the Runners
-// page: every machine, one runner each, with the machines waiting for
-// approval on top; each machine's turns at once, set on its row; the queue;
-// and the picked machine, with what it reported, in the side column.
+// The parts of the Machines page (/machines), which was the Runners page and
+// then a Settings tab: every machine, one runner each, with the machines
+// waiting for approval on top; each machine's turns at once, set on its row;
+// the picked machine, with what it reported; and the queue.
 
 // What the person decides here: approve a waiting machine with the code it
 // shows, refuse it, or remove an offline runner. Each rejects with the API's
@@ -73,14 +73,14 @@ function loginOf(h: RunnerHarness): string {
   return 'unknown';
 }
 
-// useMachines is the Machines tab: list is the main column's body (waiting
-// machines, the machines with their turns at once, and the queue), detail
-// the side column (the picked machine). Called on every render of Settings,
-// so its state lives while another tab is shown.
-export function useMachines(m: MachinesProps | undefined): { list: React.ReactNode; detail: React.ReactNode } {
+// useMachines is the Machines page's parts: list is the machines (waiting
+// machines, then the machines with their turns at once), detail the picked
+// machine, queue the turns waiting and running. Called on every render of the
+// page, so the pick lives while the queue is shown.
+export function useMachines(m: MachinesProps | undefined): { list: React.ReactNode; detail: React.ReactNode; queue: React.ReactNode } {
   const [picked, setPicked] = useState<string | null>(null);
   const ws = useWorkspaces(m?.workspaces);
-  if (!m) return { list: null, detail: null };
+  if (!m) return { list: null, detail: null, queue: null };
   const { runners, error, pending, reload, actions, workspaces, folders, taskOf, commands, onStopCommand, queue, setTurnsAtOnce } = m;
   const waiting = pending ?? [];
   // The picked one while it is listed; else the first runner, or with no
@@ -109,14 +109,14 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
   const list = (
     <>
       {waiting.length > 0 && <PendingList pending={waiting} selected={shownPending?.id} onSelect={setPicked} />}
-      <div className="pg-ctl-h">Machines</div>
+      {/* A heading only beside another group. */}
+      {waiting.length > 0 && <div className="pg-ctl-h">Machines</div>}
       {runners === undefined && !error && <p className="empty runners-none">{LOADING}</p>}
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
       {runners && (
         <MachinesTable runners={runners} selected={shown?.id} onSelect={setPicked} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} />
       )}
-      <Queue queue={queue} />
     </>
   );
   const detail = shownPending ? (
@@ -134,7 +134,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       }
     />
   ) : null;
-  return { list, detail };
+  return { list, detail, queue: <Queue queue={queue} /> };
 }
 
 // The machines, one row each: online, its CLIs logged in, its turns at once
@@ -599,16 +599,10 @@ const RunnerDetail: React.FC<{
   );
 };
 
-// Queue is the turns still waiting for a runner, and those running now.
+// Queue is the turns still waiting for a runner, and those running now: two
+// groups, each under its heading.
 const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined } }> = ({ queue }) => {
-  if (!queue) {
-    return (
-      <div className="rn-queue-all">
-        <div className="pg-ctl-h">Queue</div>
-        <p className="empty">This service keeps no queue.</p>
-      </div>
-    );
-  }
+  if (!queue) return <p className="empty rn-queue-all">This service keeps no queue.</p>;
   const waiting = queue.turns.filter((t) => t.state === 'queued');
   const running = queue.turns.filter((t) => t.state === 'running');
   // A queue view is built from GET /turns, which carries facts only. It names
@@ -627,58 +621,53 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
   );
   return (
     <div className="rn-queue-all">
-      <div className="pg-ctl-h">Queue</div>
-      <div>
-        {queue.error && <Notice kind="error">{queue.error}</Notice>}
-        <div className="tab-sum">
-          <b>{waiting.length} waiting</b>
-          <Sep />
-          {running.length} running
-        </div>
-        {waiting.length > 0 && (
-          <table className="grid rn-queue" aria-label="Waiting">
-            <thead>
-              <tr>
-                <th>Turn</th>
-                <th>Why it waits</th>
-                <th>Asked</th>
+      {queue.error && <Notice kind="error">{queue.error}</Notice>}
+      <div className="pg-ctl-h">Waiting</div>
+      {waiting.length > 0 ? (
+        <table className="grid rn-queue" aria-label="Waiting">
+          <thead>
+            <tr>
+              <th>Turn</th>
+              <th>Why it waits</th>
+              <th>Asked</th>
+            </tr>
+          </thead>
+          <tbody>
+            {waiting.map((t) => (
+              <tr key={t.id} data-turn={t.id}>
+                <td>{what(t)}</td>
+                <td className="dim">
+                  {t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner'}
+                </td>
+                <td className="t">{formatAgo(t.asked) || '—'}</td>
               </tr>
-            </thead>
-            <tbody>
-              {waiting.map((t) => (
-                <tr key={t.id} data-turn={t.id}>
-                  <td>{what(t)}</td>
-                  <td className="dim">
-                    {t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner'}
-                  </td>
-                  <td className="t">{formatAgo(t.asked) || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div className="pg-ctl-h">Running now</div>
-        {running.length > 0 ? (
-          <table className="grid rn-queue" aria-label="Running">
-            <thead>
-              <tr>
-                <th>Turn</th>
-                <th>Started</th>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="empty">No turns waiting.</p>
+      )}
+      <div className="pg-ctl-h">Running now</div>
+      {running.length > 0 ? (
+        <table className="grid rn-queue" aria-label="Running">
+          <thead>
+            <tr>
+              <th>Turn</th>
+              <th>Started</th>
+            </tr>
+          </thead>
+          <tbody>
+            {running.map((t) => (
+              <tr key={t.id} data-turn={t.id}>
+                <td>{what(t)}</td>
+                <td className="t">{formatAgo(t.started) || '—'}</td>
               </tr>
-            </thead>
-            <tbody>
-              {running.map((t) => (
-                <tr key={t.id} data-turn={t.id}>
-                  <td>{what(t)}</td>
-                  <td className="t">{formatAgo(t.started) || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="empty">No turns running.</p>
-        )}
-      </div>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="empty">No turns running.</p>
+      )}
     </div>
   );
 };

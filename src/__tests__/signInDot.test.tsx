@@ -81,10 +81,10 @@ describe('signInOf', () => {
     expect(signInOf(claude, SUBS)).toEqual({ ok: true, title: 'Claude Code is connected' });
   });
   it('is yellow when the tool is not connected, or its sign-in expired', () => {
-    expect(signInOf(SAVED[1], SUBS)).toEqual({ ok: false, title: 'Codex is not connected — open Settings to connect' });
+    expect(signInOf(SAVED[1], SUBS)).toEqual({ ok: false, title: 'Codex is not connected — open Machines to connect' });
     expect(signInOf(claude, { subscriptions: [] })?.ok).toBe(false);
     const expired = signInOf(claude, { subscriptions: [{ harness: 'claude', connected: true, expired: true }] });
-    expect(expired).toEqual({ ok: false, title: "Claude Code's sign-in expired — open Settings to connect again" });
+    expect(expired).toEqual({ ok: false, title: "Claude Code's sign-in expired — open Machines to connect again" });
   });
   it('shows nothing for a subscription agent until the subscriptions are read, or when the service keeps none', () => {
     expect(signInOf(claude, undefined)).toBeUndefined();
@@ -118,7 +118,7 @@ describe('the sign-in dot in the cockpit', () => {
     const no = rowDot(r.container, 'codex')!;
     expect(no.getAttribute('data-signin')).toBe('no');
     expect(no.classList.contains('pending')).toBe(true);
-    expect(no.getAttribute('title')).toBe('Codex is not connected — open Settings to connect');
+    expect(no.getAttribute('title')).toBe('Codex is not connected — open Machines to connect');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
     // No Connect button on agents.
     expect([...r.container.querySelectorAll('#agents button')].some((b) => /connect/i.test(b.textContent ?? ''))).toBe(false);
@@ -201,10 +201,12 @@ describe('the sign-in dot in the cockpit', () => {
 
   it('shows the picked agent’s dot beside the picker near Send, and follows the pick', async () => {
     const { src } = source();
+    // A plan agent's dot opens Machines, where each machine's login is.
+    src.listRunners = async () => [];
     const r = await render(<App dataSource={src} />);
     await waitFor(() => sendDot(r.container) !== null, 'the send-box dot');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
-    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not connected — open Settings to connect');
+    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not connected — open Machines to connect');
     await choose(r.container, 'next_agent', 'claude');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('ok');
     expect(sendDot(r.container)!.getAttribute('title')).toBe('Claude Code is connected');
@@ -212,6 +214,6 @@ describe('the sign-in dot in the cockpit', () => {
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
     await click(sendDot(r.container));
     await flush();
-    expect(window.location.pathname).toBe('/settings');
+    expect(window.location.pathname).toBe('/machines');
   });
 });

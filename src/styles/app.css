@@ -1065,8 +1065,14 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
    slides left of the rename pencil, which shares that corner. */
 /* The lock now sits inline in the status slot (.s-icons), not the card corner. */
 .s-lock { display: inline-flex; align-items: center; color: var(--ink3); }
-/* Settings: a small heading inside a group, the copy method under Folder, Use my config. */
-.pg-ctl-h { padding: 1.1rem 0 0.1rem; font-size: var(--fs-s); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink2); }
+/* A group's heading on a page (Sandbox's Commands and Tools, Machines' Waiting
+   and Running now): the column title's type, so it reads louder than the
+   rows under it. Only where a tab holds two or more groups. */
+.pg-ctl-h { padding: 1.4rem 0 0.2rem; font-size: 1rem; line-height: 1.4rem; font-weight: 650; letter-spacing: -.005em; color: var(--ink); }
+.pg-body > .pg-ctl-h:first-child, .pg-body > :first-child > .pg-ctl-h:first-child, .pg-ctls > .pg-ctl-h:first-child { padding-top: 0; }
+/* A page with no right column: the middle one takes the width, its rows
+   kept to a readable measure. */
+.pg-main.wide > .pg-body { max-width: 56rem; }
 .pg-detail { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.3rem; padding-left: 0.8rem; border-left: 2px solid var(--line); }
 .pg-detail > .pg-note { margin: 0; }
 .pg-detail .nd-seg { align-self: flex-start; }
@@ -1359,7 +1365,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .rn-atonce { display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .rn-atonce .pg-num { width: 3.5rem; padding: 0.2rem 0.4rem; }
 .keys-plan { min-width: 12rem; }
-.pg-always-off { margin-top: 1rem; }
 .pg-budget-in .pg-unit { color: var(--ink3); }
 
 /* A command an agent handed to AgentBus (run_command): the shell entry's look,

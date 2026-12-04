@@ -49,10 +49,12 @@ afterEach(() => {
 
 describe('the pages', () => {
   it('names a page by its path, and any other path is the cockpit', () => {
-    // The Runners page moved into Settings: an old link opens it there.
-    expect(pageOf('/runners')).toBe('settings');
+    // Machines is its own page; the old Runners address opens it.
+    expect(pageOf('/machines')).toBe('machines');
+    expect(pageOf('/runners')).toBe('machines');
     expect(pageOf('/settings/')).toBe('settings');
-    expect(tabOf('#machines')).toBe('machines');
+    // Machines is no Settings tab.
+    expect(tabOf('#machines')).toBe('sandbox');
     expect(tabOf('')).toBe('sandbox');
     expect(tabOf('#runners')).toBe('sandbox');
     expect(pageOf('/')).toBe('cockpit');
@@ -270,7 +272,8 @@ describe('the picked machine', () => {
     const titleOf = (s: string) => (s === 's1' ? 'The login fix' : undefined);
     const r = await render(<MachinesView runners={runners} error={null} queue={{ turns, error: null, titleOf }} />);
     const q = r.container.querySelector('.rn-queue-all')!;
-    expect(q.querySelector('.tab-sum')!.textContent).toBe('2 waiting·1 running');
+    // Two groups, each under its heading.
+    expect([...q.querySelectorAll('.pg-ctl-h')].map((x) => x.textContent)).toEqual(['Waiting', 'Running now']);
     const waiting = q.querySelector('[aria-label="Waiting"]')!;
     expect([...waiting.querySelectorAll('[data-turn]')].map((x) => x.getAttribute('data-turn'))).toEqual(['q1', 'q2']);
     expect(waiting.querySelector('[data-turn="q1"]')!.textContent).toContain('2 earlier turns of its session');
@@ -285,6 +288,10 @@ describe('the picked machine', () => {
     r.unmount();
     const none = await render(<MachinesView runners={runners} error={null} />);
     expect(none.container.querySelector('.rn-queue-all')!.textContent).toContain('This service keeps no queue.');
+    none.unmount();
+    const empty = await render(<MachinesView runners={runners} error={null} queue={{ turns: [], error: null }} />);
+    expect(empty.container.querySelector('.rn-queue-all')!.textContent).toContain('No turns waiting.');
+    expect(empty.container.querySelector('.rn-queue-all')!.textContent).toContain('No turns running.');
   });
 });
 
@@ -334,11 +341,16 @@ describe('the AgentBus card', () => {
 });
 
 describe('the links at the foot of the Agents column', () => {
-  it('shows Settings only when the source has it, and no Runners row', async () => {
+  it('shows Machines and Settings only when the source has them, and no Runners row', async () => {
     const onSettings = vi.fn();
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onSettings={onSettings} />);
+    const onMachines = vi.fn();
+    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onMachines={onMachines} onSettings={onSettings} />);
     expect(link(a.container, 'Runners')).toBeUndefined();
-    expect(link(a.container, 'Machines')).toBeUndefined();
+    expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Settings', 'Feedback']);
+    const machinesLink = link(a.container, 'Machines')!;
+    expect(machinesLink.getAttribute('href')).toBe('/machines');
+    await click(machinesLink);
+    expect(onMachines).toHaveBeenCalledTimes(1);
     const settingsLink = link(a.container, 'Settings')!;
     expect(settingsLink.getAttribute('href')).toBe('/settings');
     await click(settingsLink);
@@ -367,12 +379,13 @@ describe('the links at the foot of the Agents column', () => {
   });
 });
 
-describe('the Machines tab in the app', () => {
+describe('the Machines page in the app', () => {
   // A source with runners and the settings routes, the policy in memory.
   const source = () => {
     const tagged = <T,>(value: T) => ({ value, etag: '"1"' });
     return Object.assign(new ReplayDataSource(jsonl([ev({ seq: 1, session: 'st', kind: 'session.registered', agent: 'claude', folder: '/w' })])), {
-      listRunners: vi.fn(async () => runners),
+      listRunners: vi.fn(async () => runners.map((r) => ({ ...r, capacity: 4, capacity_set: false }))),
+      setTurnsAtOnce: vi.fn(async () => runners[0]),
       getSettings: vi.fn(async () => tagged({ version: 1 })),
       getPolicy: vi.fn(async () => tagged({ allow: [], ask: [], forbid: [], agent_api: { apply: false } })),
       patchPolicy: vi.fn(async () => tagged({})),
@@ -380,26 +393,53 @@ describe('the Machines tab in the app', () => {
       putInstructions: vi.fn(async () => tagged('')),
     });
   };
+  const onMachinesPage = (r: { container: HTMLElement }) => {
+    expect(window.location.pathname + window.location.hash).toBe('/machines');
+    expect(r.container.querySelector('#page[aria-label="Machines"]')).not.toBeNull();
+    expect(r.container.querySelector('.side-links [aria-current="page"]')!.textContent).toBe('Machines');
+    expect(r.container.querySelectorAll('#page table[aria-label="Machines"] tbody tr')).toHaveLength(3);
+  };
 
-  it('opens /settings#machines from an old /runners link, and lists the machines', async () => {
+  it('opens /machines from an old /runners link', async () => {
     window.history.replaceState(null, '', '/runners');
     const r = await render(<App dataSource={source()} />);
     await flush();
     await flush();
-    expect(window.location.pathname + window.location.hash).toBe('/settings#machines');
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
-    expect(r.container.querySelector('.pg-list [data-part="machines"]')!.getAttribute('aria-current')).toBe('true');
-    expect(r.container.querySelectorAll('#page [aria-label="Machines"] tbody tr')).toHaveLength(3);
+    onMachinesPage(r);
   });
 
-  it('opens straight on the tab at /settings#machines', async () => {
+  it('opens /machines from an old /settings#machines link', async () => {
     window.history.replaceState(null, '', '/settings#machines');
     const r = await render(<App dataSource={source()} />);
     await flush();
     await flush();
-    expect(r.container.querySelectorAll('#page [aria-label="Machines"] tbody tr')).toHaveLength(3);
-    // No foot row for machines.
-    expect(link(r.container, 'Runners')).toBeUndefined();
+    onMachinesPage(r);
+    expect(r.container.querySelector('#page[aria-label="Settings"]')).toBeNull();
+  });
+
+  it('shows Turns at once on each machine row, and the queue at /machines#queue', async () => {
+    window.history.replaceState(null, '', '/machines');
+    const r = await render(<App dataSource={source()} />);
+    await flush();
+    await flush();
+    onMachinesPage(r);
+    // Each machine that runs turns has its box on its own row; a connector has none.
+    expect(r.container.querySelector('[data-runner="run_a"] input[aria-label="Turns at once on mac"]')).not.toBeNull();
+    expect(r.container.querySelector('[data-runner="run_c"] input[aria-label="Turns at once on box"]')).not.toBeNull();
+    expect(r.container.querySelector('[data-runner="run_b"] input')).toBeNull();
+    // The picked machine beside the list.
+    expect(r.container.querySelector('.pg-side .rn-detail')).not.toBeNull();
+    // Queue is the other view, at its own address.
+    await click(r.container.querySelector('.pg-list [data-part="queue"]'));
+    expect(window.location.pathname + window.location.hash).toBe('/machines#queue');
+    expect(r.container.querySelector('.pg-main .rn-queue-all')).not.toBeNull();
+    expect(r.container.querySelector('.pg-side')).toBeNull();
+    // Settings is reached from the foot, and holds no machines.
+    await click(link(r.container, 'Settings'));
+    await flush();
+    expect(window.location.pathname).toBe('/settings');
+    expect(r.container.querySelector('.pg-list [data-part="machines"]')).toBeNull();
+    expect(r.container.querySelector('.rn-machines')).toBeNull();
   });
 });
 

@@ -14,22 +14,23 @@ import { ColHead, PageFrame } from "./PageFrame";
 import { Button, Seg, Switch } from "./Controls";
 import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
 import { APIKey, KeysApi, OpenRouterKey } from "./OpenRouterKey";
-import { AlwaysOff, Harness, SubscriptionList, SubscriptionState } from "../types";
+import { SubscriptionList, SubscriptionState } from "../types";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 import { harnessName, KEPT, PRODUCT } from "../words";
-import { MachinesProps, useMachines } from "./MachinesTab";
-import { planOf, PlanUsage } from "./PlanUsage";
 
-// The Settings page (/settings): AgentBus's settings, in seven tabs, each at
-// its own address (/settings#machines): Sandbox, Agents, Limits, Machines,
-// Context, Keys and Advanced. Every setting of the policy is a plain control
-// on its tab; Machines also lists the machines, with each one's turns at once;
-// Context holds the history budget and the instructions every turn gets; Keys
-// the keys control holds, plan usage and old token files; Advanced the whole
-// policy as JSON. Each tab saves on its own, with the version it read; a
-// change made elsewhere in between is refused, and the page reads everything
-// again.
+// The Settings page (/settings): what a person sets, and only that. Nothing
+// live and nothing read-only: the machines and the queue are the Machines
+// page. Six tabs, each at its own address (/settings#keys): Sandbox, Agents,
+// Limits, Context, Keys and Advanced. Every setting of the policy is a plain
+// control on its tab; Context also holds the instructions every turn gets;
+// Keys the keys control holds and old token files; Advanced the whole policy
+// as JSON. Each tab saves on its own, with the version it read; a change made
+// elsewhere in between is refused, and the page reads everything again.
+//
+// One description per thing: the list shows only each tab's name, each
+// setting has one line, and the right column ("How it applies") is there only
+// where a rule needs explaining (Sandbox's order, how Keys are kept).
 //
 // A save sends only the keys the person changed (PATCH), never a full copy with the defaults filled in: a copy
 // would keep every default at today's value after a later build changes it.
@@ -40,6 +41,7 @@ interface SettingsPageProps {
   // The foot nav targets, passed through to PageFrame: the sibling pages and
   // the Feedback box. The Settings row is left out here (this is that page).
   onApps?: () => void;
+  onMachines?: () => void;
   onSettings?: () => void;
   version?: string;
   // The AgentBus card at the foot, the same as the cockpit's.
@@ -47,13 +49,9 @@ interface SettingsPageProps {
   streamUp?: boolean;
   onDisconnect?: () => void;
   disconnectLabel?: string;
-  // The keys control holds, plan usage and old token files. Absent: a
-  // service that keeps none, and the Keys tab says so.
+  // The keys control holds and old token files. Absent: a service that
+  // keeps none, and the Keys tab says so.
   keys?: KeysApi;
-  // The machines, for the Machines tab. Absent: a source without runners.
-  machines?: MachinesProps;
-  // GET /api/v0/harnesses, for what Agents lists as always off.
-  harnesses?: () => Promise<Harness[]>;
 }
 
 interface Loaded {
@@ -78,7 +76,7 @@ interface Control {
   line: string; // one short plain line: what it does
   kind: Kind;
   more?: string; // a second line, only where it must be said
-  head?: string; // a small heading above it, where a group holds two kinds
+  head?: string; // a group's heading above its first control, where a tab holds two or more groups
   // A rule half: the policy list this edits (allow/ask/forbid) and which half.
   // Commands and tools share one stored list; a tool rule carries the TOOL
   // prefix (B16), so the page splits by it on read and adds it on save. The
@@ -102,17 +100,15 @@ const TOOL = "tool:";
 const pkey = (c: Control): string => c.policyKey ?? c.key;
 const isTool = (s: string): boolean => s.startsWith(TOOL);
 
-type GroupId = "sandbox" | "agents" | "limits" | "machines" | "context";
+type GroupId = "sandbox" | "agents" | "limits" | "context";
 type Part = SettingsTab;
 
 interface Group {
   id: GroupId;
   name: string;
-  sub: string;
-  // The one plain line every tab opens with: what it holds, and where it
-  // applies. It names no other tab.
-  lead: string;
   controls: Control[];
+  // "How it applies": only where a rule needs explaining; empty, and the
+  // tab has no right column.
   side: string[];
 }
 
@@ -120,30 +116,17 @@ interface Group {
 export const BUDGET_LINE =
   "AgentBus keeps the history it carries into each turn under this share of the model's window, shortening older turns step by step. 100% turns it off.";
 
-// The put-away's one line, under its control on Machines. As the framework
+// The put-away's one line, under its control on Limits. As the framework
 // does it (queue/putaway.go): after each apply or discard, a copy waits this
 // long; it goes only if nothing used it since and nothing in it is still not
 // applied.
 export const PUT_AWAY_LINE =
   "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is always kept. 0 keeps every copy.";
 
-// Each tab's lead line, in tab order. Exported for the tests.
-export const LEADS: Record<SettingsTab, string> = {
-  sandbox: "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
-  agents: "These rules apply to every turn, in every mode.",
-  limits: "How much the work from one of your turns may cost.",
-  machines: "The machines that run turns, the turns waiting for them, and how long a copy is kept.",
-  context: "What every turn is told, and how much history it carries.",
-  keys: "The API keys AgentBus adds to calls, and how much of each plan is used.",
-  advanced: "The whole policy as JSON. Only the keys you change are saved.",
-};
-
 const GROUPS: Group[] = [
   {
     id: "sandbox",
     name: "Sandbox",
-    sub: "What agents may do in Sandbox sessions",
-    lead: LEADS.sandbox,
     controls: [
       // Commands and tools are one stored list each; the Tools boxes hold the
       // same list's entries that carry the TOOL prefix, shown without it.
@@ -161,6 +144,7 @@ const GROUPS: Group[] = [
         line: "Tools they may never use, one per line." },
     ],
     side: [
+      "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
       "AgentBus decides every command and tool: Refuse wins, then Ask, then Allow.",
       "By default Allow holds * (every command) and tool:* (every tool), so with the default rules nothing is held.",
       "A command or tool is held for you only when you narrow Allow and it matches none of the lists.",
@@ -170,35 +154,19 @@ const GROUPS: Group[] = [
   {
     id: "agents",
     name: "Agents",
-    sub: "What agents may do, in every mode",
-    lead: LEADS.agents,
     controls: [
       { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" }, dflt: false,
-        line: "An agent may apply a turn's changes to your folder. You always may." },
+        line: "An agent may apply a turn's changes to your folder, in every mode. You always may." },
     ],
-    side: [
-      "Agents may always read, list agents, start, review, stop and rename work within the request they belong to.",
-      "AgentBus is how agents ask agents.",
-    ],
+    side: [],
   },
   {
     id: "limits",
     name: "Limits",
-    sub: "How much agents may spend",
-    lead: LEADS.limits,
     controls: [
       { key: "limits.max_cost_usd_per_tree", name: "Cost per request tree", kind: { t: "number", whole: false }, unit: "USD", dflt: 0,
-        line: "What all the work from one of your turns may cost before asking stops. 0 is off." },
-    ],
-    side: ["A request tree is your turn and all the work asked for from it, at any depth.", "Reaching the limit refuses the next request and says so."],
-  },
-  {
-    id: "machines",
-    name: "Machines",
-    sub: "The machines that run turns",
-    lead: LEADS.machines,
-    controls: [
-      { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", head: "Copies", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
+        line: "The most all the work from one of your turns may cost, at any depth. Past it, the next request is refused. 0 is off." },
+      { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
         line: PUT_AWAY_LINE },
     ],
     side: [],
@@ -206,8 +174,6 @@ const GROUPS: Group[] = [
   {
     id: "context",
     name: "Context",
-    sub: "What every turn is told and carries",
-    lead: LEADS.context,
     controls: [
       { key: "context.history_budget", name: "History budget", kind: { t: "percent" }, unit: "% of the window", optional: true, dflt: 0.4,
         line: BUDGET_LINE },
@@ -292,7 +258,7 @@ function valueOf(c: Control, d: string | boolean): { v: unknown } | { error: str
 const json = (p: Policy) => JSON.stringify(p, null, 2);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, keys, machines, harnesses }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, keys }) => {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The drafts, reset from what was read.
@@ -329,7 +295,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     setPartState(k);
     if (window.location.hash !== `#${k}`) window.history.replaceState(null, "", `${window.location.pathname}#${k}`);
   };
-  const mv = useMachines(machines);
 
   // Which parts hold changes not saved, as of the last render: a read
   // after one part's save leaves another part's unsaved draft as it is.
@@ -509,22 +474,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   }
   dirty.context = dirty.context || instructionsChanged;
   dirty.advanced = !!loaded && policyText !== json(advancedBase ?? loaded.policy.value);
-  // Each key save, each Remove and each turns at once is done at once, so
-  // nothing waits to be saved.
+  // Each key save and each Remove is done at once, so nothing waits to be
+  // saved.
   dirty.keys = false;
   dirtyRef.current = dirty;
 
-  // The left column: the seven tabs, in order, each saved on its own.
-  const SUBS: Record<Part, [string, string]> = {
-    sandbox: ["Sandbox", "What agents may do in Sandbox sessions"],
-    agents: ["Agents", "What agents may do, in every mode"],
-    limits: ["Limits", "How much agents may spend"],
-    machines: ["Machines", "The machines that run turns"],
-    context: ["Context", "What every turn is told and carries"],
-    keys: ["Keys", "API keys and plan usage"],
-    advanced: ["Advanced", "The whole policy, as JSON"],
+  // The left column: the six tabs, in order, each saved on its own. Only
+  // the name: each setting says what it does on its own row.
+  const NAMES: Record<Part, string> = {
+    sandbox: "Sandbox",
+    agents: "Agents",
+    limits: "Limits",
+    context: "Context",
+    keys: "Keys",
+    advanced: "Advanced",
   };
-  const parts: [Part, string, string][] = SETTINGS_TABS.map((k) => [k, SUBS[k][0], SUBS[k][1]]);
+  const parts: [Part, string][] = SETTINGS_TABS.map((k) => [k, NAMES[k]]);
   const unsaved = parts.filter(([k]) => dirty[k]).map(([, n]) => n);
 
   // Leaving with changes not saved asks first: a move within the cockpit
@@ -552,7 +517,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     };
   }, [anyDirty]);
 
-  const list = parts.map(([k, name, sub]) => (
+  const list = parts.map(([k, name]) => (
     <a
       key={k}
       href={`/settings#${k}`}
@@ -565,7 +530,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         {name}
         {dirty[k] && <span className="pr-dirty">Unsaved</span>}
       </span>
-      <span className="pr-m2">{sub}</span>
     </a>
   ));
 
@@ -693,9 +657,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head(group.name, saveBtn(`Save ${group.name.toLowerCase()}`, () => saveGroup(group), can))}
         <div className="colbody pg-body">
-          <p className="pg-note pg-lead">{group.lead}</p>
-          {group.id === "machines" && mv.list}
-          {group.id === "machines" && !machines && <p className="empty">This service keeps no machines.</p>}
           {status}
           {ready && (
             <>
@@ -705,13 +666,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
                   {shown.map((c) => control(c, errors[c.key]))}
                 </fieldset>
               )}
-              {group.id === "agents" && <AlwaysOffField load={harnesses} />}
               {group.id === "context" && (
                 <div className="pg-ctls pg-instructions">
                   <div className="pg-ctl" data-key="instructions">
                     <span className="pg-ctl-n">Instructions</span>
                     <span className="pg-note">
-                      Every turn gets these words. <code>{"{session}"}</code> becomes the turn&apos;s session id.{" "}
+                      Every turn gets these words, at most 64 KiB. <code>{"{session}"}</code> becomes the turn&apos;s session id.{" "}
                       <span className="dim">{plural(words, "word")}</span>
                     </span>
                     <textarea
@@ -730,16 +690,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    if (group.id === "machines") {
-      side = mv.detail ?? (
-        <>
-          {head("Machine")}
-          <div className="colbody pg-body">
-            {machines && <p className="empty">No machine yet.</p>}
-          </div>
-        </>
-      );
-    } else {
+    if (group.side.length > 0) {
       side = (
         <>
           {head("How it applies")}
@@ -749,8 +700,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
                 {t}
               </p>
             ))}
-            {group.id === "context" && <p className="f-note first">The instructions are at most 64 KiB.</p>}
-            <p className="f-note first">The next turn runs under what you save.</p>
           </div>
         </>
       );
@@ -760,7 +709,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head("Keys")}
         <div className="colbody pg-body">
-          <p className="pg-note pg-lead">{LEADS.keys}</p>
           {keys ? <KeysPart api={keys} /> : <p className="empty">This service keeps no keys.</p>}
         </div>
       </>
@@ -769,59 +717,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       <>
         {head("How it applies")}
         <div className="colbody pg-body">
-          <p className="pg-note">An agent on an API key uses the key set here. {PRODUCT} adds it to each call. No runner or agent holds it.</p>
-          <p className="pg-note">{KEPT.replace("It stays", "Each key stays")}</p>
-          <p className="pg-note">An agent on a plan uses its tool&apos;s own login, on the machine that runs the turn.</p>
-          <p className="f-note first">A turn whose key or login is missing is refused, and says so.</p>
+          <p className="pg-note">{PRODUCT} adds each key to its agents&apos; calls. No runner or agent holds it. {KEPT.replace("It stays", "Each key stays")}</p>
+          <p className="pg-note">An agent on a plan needs no key here. It uses its tool&apos;s own login, on the machine that runs the turn.</p>
         </div>
       </>
     );
   } else {
-    let keys: [string, string][] = [];
-    if (loaded) keys = flatKeys(loaded.policy.value);
     main = (
       <>
         {head("Advanced", saveBtn("Save policy", saveAdvanced))}
         <div className="colbody pg-body">
-          <p className="pg-note pg-lead">{LEADS.advanced}</p>
           {status}
           {ready && (
             <>
               {note("advanced")}
+              <p className="pg-note">The whole policy as JSON. Only the keys you change are saved.</p>
               <textarea
                 name="policy"
                 className="st-code pg-code"
+                aria-label="Policy"
                 value={policyText}
                 onChange={(e) => setPolicyText(e.target.value)}
                 disabled={!!busy}
                 spellCheck={false}
               />
-            </>
-          )}
-        </div>
-      </>
-    );
-    side = (
-      <>
-        {head("As saved")}
-        <div className="colbody pg-body">
-          {ready && (
-            <>
-              <p className="pg-note">The next turn runs under what you save. No restart.</p>
-              <table className="grid pg-kv" aria-label="Saved policy">
-                <tbody>
-                  {keys.map(([k, v]) => (
-                    <tr key={k}>
-                      <td>
-                        <code>{k}</code>
-                      </td>
-                      <td>
-                        <code className="pg-val">{v}</code>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </>
           )}
         </div>
@@ -854,6 +773,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       subtitle={info?.changed ? `Last changed ${shortWhen(info.changed)}` : undefined}
       onBack={onBack}
       onApps={onApps}
+      onMachines={onMachines}
       onSettings={onSettings}
       version={version}
       sourceLabel={sourceLabel}
@@ -871,16 +791,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 // SETTINGS_CONTROLS are every control, for tests: each key of the policy a
 // person may set has one.
 export const SETTINGS_CONTROLS = [...new Set(CONTROLS.map(pkey))];
-
-// flatKeys is the policy as rows: a nested key as its dotted path
-// (limits.max_depth), each value as JSON, an empty list as "none".
-function flatKeys(v: unknown, at = ""): [string, string][] {
-  if (v && typeof v === "object" && !Array.isArray(v)) {
-    return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => flatKeys(x, at ? `${at}.${k}` : k));
-  }
-  if (Array.isArray(v) && v.length === 0) return [[at, "none"]];
-  return [[at, Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ") : typeof v === "string" ? v : JSON.stringify(v)]];
-}
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -917,8 +827,8 @@ function dfltMark(c: Control, d: string | boolean | undefined): React.ReactNode 
 }
 
 // KeysPart is the Keys tab: the keys control holds (OpenRouter, then each
-// vendor's), plan usage per tool, and each token file a Connect left on
-// control before 0.6.11, with Remove.
+// vendor's), and each token file a Connect left on control before 0.6.11,
+// with Remove. A heading over each group only when there are two.
 const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
   const [list, setList] = useState<SubscriptionList | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -946,11 +856,11 @@ const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
     );
   if (list === undefined) return <Loading />;
   if (list === null) return <p className="empty">This service keeps no keys.</p>;
-  const plans = list.subscriptions.filter((s) => s.usage_known !== undefined || (s.usage && s.usage.length > 0));
   const left = list.subscriptions.filter((s) => s.left_at);
+  const oldTokens = left.length > 0 && !!api.removeStoredToken;
   return (
     <>
-      <div className="pg-ctl-h">API keys</div>
+      {oldTokens && <div className="pg-ctl-h">API keys</div>}
       <div className="subs-list">
         {/* OpenRouter has its own card; its api_keys entry is shown there, not
             again by the vendor-key loop below. */}
@@ -962,26 +872,7 @@ const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
             <APIKey key={name} api={api} name={name} />
           ))}
       </div>
-      <div className="pg-ctl-h">Plan usage</div>
-      {plans.length === 0 && <p className="empty keys-plans-none">No plan reported yet.</p>}
-      {plans.length > 0 && (
-        <>
-          <table className="grid keys-plans" aria-label="Plan usage">
-            <tbody>
-              {plans.map((s) => {
-                const usage = planOf(s);
-                return (
-                  <tr key={s.harness} data-harness={s.harness}>
-                    <td>{harnessName(s.harness)}</td>
-                    <td className="ag-t keys-plan">{usage ? <PlanUsage usage={usage} /> : <span className="dim">not known yet</span>}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </>
-      )}
-      {left.length > 0 && api.removeStoredToken && (
+      {oldTokens && (
         <>
           <div className="pg-ctl-h">Old stored tokens</div>
           <p className="pg-note">A token a Connect kept in AgentBus before 0.6.11. Nothing reads it now. It stays until you remove it.</p>
@@ -1026,50 +917,6 @@ const LeftToken: React.FC<{ s: SubscriptionState; remove: (harness: string) => P
         )}
       </td>
     </tr>
-  );
-};
-
-// alwaysOffLine is one thing a harness always has turned off, as a line.
-// The registry's why is a full sentence that names the tool, so it is the
-// line; without one, "Claude Code: its own subagents", and "cannot be turned
-// off" where the tool cannot keep it.
-export function alwaysOffLine(label: string, a: AlwaysOff): string {
-  if (typeof a === "string") return `${label}: ${a}`;
-  if (a.why) return a.why;
-  const what = a.text ?? a.what ?? a.name ?? "";
-  const cannot = a.can === false || a.cannot === true;
-  return cannot ? `${label}: ${what}. Cannot be turned off.` : `${label}: ${what}`;
-}
-
-// AlwaysOffField is Agents' read-only field: what AgentBus always turns off
-// in each harness, in every mode, from the registry through
-// GET /api/v0/harnesses. Not a choice. Empty when the service does not say.
-const AlwaysOffField: React.FC<{ load?: () => Promise<Harness[]> }> = ({ load }) => {
-  const [lines, setLines] = useState<string[]>([]);
-  useEffect(() => {
-    if (!load) return;
-    let alive = true;
-    load().then(
-      (hs) => {
-        if (!alive) return;
-        setLines(
-          hs.flatMap((h) => (Array.isArray(h.always_off) ? h.always_off.map((a) => alwaysOffLine(h.label || harnessName(h.name), a)) : [])),
-        );
-      },
-      () => undefined,
-    );
-    return () => {
-      alive = false;
-    };
-  }, [load]);
-  return (
-    <div className="pg-ctls pg-always-off">
-      <div className="pg-ctl" data-key="always_off">
-        <span className="pg-ctl-n">Always off</span>
-        <span className="pg-note">What {PRODUCT} turns off in each tool, in every mode. Not a setting.</span>
-        <textarea name="always_off" className="pg-mono" readOnly disabled rows={Math.max(2, lines.length)} value={lines.join("\n")} aria-label="Always off" />
-      </div>
-    </div>
   );
 };
 

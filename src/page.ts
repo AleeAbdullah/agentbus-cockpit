@@ -1,20 +1,21 @@
 // The cockpit's pages, each at its own address: the cockpit at /, the apps
-// at /apps and the settings at /settings, each settings tab at its own hash
-// (/settings#machines). A page is the path, so Back, reload and a bookmark
-// all work; vite serves index.html for each. The old /runners address opens
-// /settings#machines.
+// at /apps, the machines at /machines and the settings at /settings, each
+// settings tab at its own hash (/settings#keys). A page is the path, so Back,
+// reload and a bookmark all work; vite serves index.html for each. The old
+// addresses /runners and /settings#machines open /machines.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 
-export type Page = 'cockpit' | 'apps' | 'settings';
+export type Page = 'cockpit' | 'apps' | 'machines' | 'settings';
 
 export const PAGE_PATHS: Record<Page, string> = {
   cockpit: '/',
   apps: '/apps',
+  machines: '/machines',
   settings: '/settings',
 };
 
 // The Settings tabs, in order; each is its own address, /settings#<tab>.
-export const SETTINGS_TABS = ['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced'] as const;
+export const SETTINGS_TABS = ['sandbox', 'agents', 'limits', 'context', 'keys', 'advanced'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // tabOf is the Settings tab a hash names; none, or a name not known, is
@@ -25,18 +26,21 @@ export function tabOf(hash: string): SettingsTab {
 }
 
 // pageOf is the page at path; any other path is the cockpit. /runners, the
-// Runners page before it moved into Settings, is Settings.
+// Runners page before Machines, is Machines.
 export function pageOf(path: string): Page {
   const p = path.replace(/\/+$/, '');
   if (p === '/apps') return 'apps';
-  if (p === '/settings' || p === '/runners') return 'settings';
+  if (p === '/machines' || p === '/runners') return 'machines';
+  if (p === '/settings') return 'settings';
   return 'cockpit';
 }
 
-// An old /runners link: its address becomes /settings#machines, in place.
-function movedRunners(): void {
-  if (window.location.pathname.replace(/\/+$/, '') === '/runners') {
-    window.history.replaceState(null, '', '/settings#machines');
+// An old link, /runners or /settings#machines (Machines was a Settings tab):
+// its address becomes /machines, in place.
+function movedMachines(): void {
+  const p = window.location.pathname.replace(/\/+$/, '');
+  if (p === '/runners' || (p === '/settings' && window.location.hash === '#machines')) {
+    window.history.replaceState(null, '', '/machines');
   }
 }
 
@@ -55,7 +59,7 @@ export function setLeaveGuard(g: LeaveGuard | null): void {
 // happen until the guard makes it; Back is undone until then.
 export function usePage(): [Page, (to: Page, hash?: string) => void] {
   const [page, setPage] = useState<Page>(() => {
-    movedRunners();
+    movedMachines();
     return pageOf(window.location.pathname);
   });
   const shown = useRef(page);
@@ -65,7 +69,7 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     // where Back went, and that move needs no asking.
     let leaving = false;
     const onPop = () => {
-      movedRunners();
+      movedMachines();
       const to = pageOf(window.location.pathname);
       if (leaving) {
         leaving = false;
@@ -87,9 +91,14 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
-  // hash, such as '#machines', opens a Settings tab; a page already on
+  // hash, such as '#keys', opens a Settings tab; a page already on
   // screen hears it as a hashchange.
   const go = useCallback((to: Page, hash?: string) => {
+    // The old Settings tab for the machines is the Machines page.
+    if (to === 'settings' && hash === '#machines') {
+      to = 'machines';
+      hash = undefined;
+    }
     const move = () => {
       const path = PAGE_PATHS[to];
       const url = path + (hash ?? '');

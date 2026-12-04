@@ -27,12 +27,12 @@ export function signInOf(agent: SavedAgent, subs: SubscriptionList | null | unde
     const s = subs.subscriptions.find((x) => x.harness === agent.harness);
     // Since 0.6.11 a plan turn uses the tool's own login on its machine, and
     // the list says nothing of a connection: each machine's login is on the
-    // Machines tab, so no dot here.
+    // Machines page, so no dot here.
     if (s && s.connected === undefined && s.expired === undefined) return undefined;
     const h = harnessName(agent.harness);
-    if (s?.expired) return { ok: false, title: `${h}'s sign-in expired — open Settings to connect again` };
+    if (s?.expired) return { ok: false, title: `${h}'s sign-in expired — open Machines to connect again` };
     if (s?.connected) return { ok: true, title: `${h} is connected` };
-    return { ok: false, title: `${h} is not connected — open Settings to connect` };
+    return { ok: false, title: `${h} is not connected — open Machines to connect` };
   }
   if (!subs) return undefined; // the one source; nothing to say until it is read
   if (agent.access === 'openrouter') {
@@ -52,8 +52,9 @@ export function signInOf(agent: SavedAgent, subs: SubscriptionList | null | unde
   return undefined;
 }
 
-// SignInDot is the dot itself, in the Runners page's dot style. With onOpen
-// a click opens Settings → Subscriptions, the one place to connect. It is a
+// SignInDot is the dot itself, in the Machines page's dot style. With onOpen
+// a click opens where to fix it: Machines for a plan, Settings → Keys for a
+// key. It is a
 // span with a button's role, as it sits inside an agent row that is itself a
 // button.
 export const SignInDot: React.FC<{ signIn: SignIn | undefined; onOpen?: () => void }> = ({ signIn, onOpen }) => {

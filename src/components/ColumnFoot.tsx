@@ -11,6 +11,7 @@ interface ColumnFootProps {
   // pages, each absent when the source does not have it.
   onCockpit?: () => void;
   onApps?: () => void;
+  onMachines?: () => void;
   onSettings?: () => void;
   // The AgentBus card: its build, the live dot, where the data comes from, and
   // Disconnect.
@@ -30,6 +31,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
   current,
   onCockpit,
   onApps,
+  onMachines,
   onSettings,
   version,
   sourceLabel = '',
@@ -42,6 +44,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
       current={current}
       onCockpit={onCockpit}
       onApps={onApps}
+      onMachines={onMachines}
       onSettings={onSettings}
       version={version}
     />

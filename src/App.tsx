@@ -6,6 +6,7 @@ import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
 import { AppsPage, AppsApi } from './components/AppsPage';
+import { MachinesPage } from './components/MachinesPage';
 import { RUNNERS_PAGE_POLL_MS, useRunners } from './components/RunnersList';
 import { usePage } from './page';
 import { Loading } from './components/Notice';
@@ -60,10 +61,11 @@ import {
 } from './types';
 
 // Whether page is a page of its own that the source has the routes for:
-// Runners needs the runners route, Settings every settings route. A source
+// Machines needs the runners route, Settings every settings route. A source
 // without them shows the cockpit at that address instead.
 function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp && d.removeApp);
+  if (page === 'machines') return !!(d.readRunners || d.listRunners);
   if (page === 'settings') return !!(d.getSettings && d.getPolicy && d.patchPolicy && d.getInstructions && d.putInstructions);
   return false;
 }
@@ -309,7 +311,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
   // The agents form: closed (null), or open for a new agent or on one to edit.
   const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent } | null>(null);
-  // The page on screen: the cockpit, /runners or /settings.
+  // The page on screen: the cockpit, /apps, /machines or /settings.
   const [page, goPage] = usePage();
   // The saved agents: the rows of the Agents column, the picker beside Send
   // and each turn's agent name. Read at the start, whenever the agents form
@@ -1069,13 +1071,23 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource]);
   const openApps = appsApi ? () => goPage('apps') : undefined;
+  // The Machines page, when the source lists runners.
+  const machinesShown = !!(dataSource.readRunners || dataSource.listRunners);
+  const openMachines = machinesShown ? () => goPage('machines') : undefined;
   // The Settings link opens Settings on its first tab. Absent when the
   // source has no Settings page.
   const openSettings = () => goPage('settings');
   // An agent on a plan opens Machines, where each machine's login is; one on
-  // a key opens Keys.
-  const openSignIn = settingsApi ? (a: SavedAgent) => goPage('settings', a.access === 'subscription' ? '#machines' : '#keys') : undefined;
-  // The Keys tab: the keys control holds, plan usage, old token files.
+  // a key opens Settings, on Keys.
+  const openSignIn =
+    machinesShown || settingsApi
+      ? (a: SavedAgent) => {
+          if (a.access === 'subscription') {
+            if (machinesShown) goPage('machines');
+          } else if (settingsApi) goPage('settings', '#keys');
+        }
+      : undefined;
+  // The Keys tab: the keys control holds and old token files.
   const keysApi = useMemo<KeysApi | undefined>(() => {
     const d = dataSource;
     if (!d.listSubscriptions) return undefined;
@@ -1101,8 +1113,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     [dataSource]
   );
   // The runners, with the machines waiting for approval; read often while
-  // Settings is shown, whose Machines tab lists them.
-  const runners = useRunners(loadRunners, page === 'settings' ? RUNNERS_PAGE_POLL_MS : undefined);
+  // the Machines page lists them.
+  const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
   const runnerActions = useMemo(() => {
     const d = dataSource;
     if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
@@ -1658,6 +1670,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       <AppsPage
         api={appsApi!}
         onBack={() => goPage('cockpit')}
+        onMachines={openMachines}
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
@@ -1673,6 +1686,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         api={settingsApi!}
         onBack={() => goPage('cockpit')}
         onApps={openApps}
+        onMachines={openMachines}
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
@@ -1680,7 +1694,20 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
         keys={keysApi}
-        harnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
+      />
+    );
+  }
+  if (pageShown && page === 'machines') {
+    return (
+      <MachinesPage
+        onBack={() => goPage('cockpit')}
+        onApps={openApps}
+        onSettings={settingsApi ? openSettings : undefined}
+        version={version ? versionLabel(version) : undefined}
+        sourceLabel={sourceLabel}
+        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+        onDisconnect={onDisconnect}
+        disconnectLabel={disconnectLabel}
         machines={
           loadRunners
             ? {
@@ -1739,6 +1766,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
         version={version ? versionLabel(version) : undefined}
         onApps={openApps}
+        onMachines={openMachines}
         onSettings={settingsApi ? openSettings : undefined}
         subscriptions={subs}
         onOpenSignIn={openSignIn}

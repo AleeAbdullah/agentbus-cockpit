@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { alwaysOffLine, BUDGET_LINE, LEADS, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
 import { SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
@@ -146,44 +146,60 @@ describe('the settings routes', () => {
 });
 
 describe('the Settings page', () => {
-  // Keys: the keys control holds, plan usage per tool, and each old token
-  // file with Remove. No Connect.
-  it('opens every tab with its one lead line, and no tab names another', async () => {
+  // Settings holds only what you set: no lead line, nothing live (machines,
+  // queue, plan usage), no read-only box, a heading only beside another, and
+  // the right column only where a rule needs explaining.
+  it('holds only what you set: no lead line, nothing live or read-only, and no tab names another', async () => {
     const { api } = fakeApi();
     const keys = {
-      list: vi.fn(async () => ({ subscriptions: [], api_keys: {}, env_keys: {} })),
+      list: vi.fn(async () => ({
+        subscriptions: [
+          {
+            harness: 'claude',
+            usage_known: true,
+            usage: [{ window: '5h', window_minutes: 300, used_percent: 40, read_at: new Date().toISOString() }],
+          },
+        ],
+        api_keys: {},
+        env_keys: {},
+      })),
       setKey: vi.fn(),
       removeKey: vi.fn(),
       setAPIKey: vi.fn(),
       removeAPIKey: vi.fn(),
     };
-    const machines = { runners: [], error: null, pending: [], queue: { turns: [], error: null } };
-    const harnesses = async () => [{ name: 'claude', label: 'Claude Code', always_off: ['its own subagents'] }];
-    const { container } = await render(
-      <SettingsPage api={api} onBack={() => {}} keys={keys} machines={machines} harnesses={harnesses as never} />,
-    );
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
     await flush();
     const names: Record<string, string> = {
-      sandbox: 'Sandbox', agents: 'Agents', limits: 'Limits', machines: 'Machines',
+      sandbox: 'Sandbox', agents: 'Agents', limits: 'Limits',
       context: 'Context', keys: 'Keys', advanced: 'Advanced',
     };
+    const sides: string[] = [];
     for (const tab of SETTINGS_TABS) {
       await pick(container, `[data-part="${tab}"]`);
       await flush();
-      const leads = [...container.querySelectorAll('.pg-main .pg-lead')].map((x) => x.textContent);
-      expect(leads, tab).toEqual([LEADS[tab]]);
+      expect(container.querySelector('.pg-lead'), tab).toBeNull();
+      // Nothing live: no machines, no queue, no plan usage, no meter.
+      expect(container.querySelector('.rn-machines, .rn-queue-all, [aria-label="Plan usage"], [role="meter"]'), tab).toBeNull();
+      expect(container.textContent, tab).not.toMatch(/Turns at once|Plan usage|Always off/);
+      // No read-only box.
+      expect(container.querySelector('textarea[readonly], input[readonly], [aria-label="Saved policy"]'), tab).toBeNull();
+      expect(container.querySelector('textarea:disabled, input:disabled'), tab).toBeNull();
       // The tab's own columns, not the tab list or the foot nav.
       const text = [...container.querySelectorAll('.pg-main, .pg-side')].map((x) => x.textContent).join(' ');
       for (const other of SETTINGS_TABS.filter((t) => t !== tab)) {
         expect(new RegExp(`\\b${names[other]}\\b`).test(text), `${tab} names ${names[other]}`).toBe(false);
       }
       expect(container.querySelector('.pg-main a[href^="/settings"], .pg-side a[href^="/settings"]'), tab).toBeNull();
-      // A subheader never stands alone.
+      // A heading never stands alone.
       expect(container.querySelectorAll('.pg-main .pg-ctl-h').length, tab).not.toBe(1);
+      if (container.querySelector('.pg-side')) sides.push(tab);
     }
+    // "How it applies" only where a rule needs explaining.
+    expect(sides).toEqual(['sandbox', 'keys']);
   });
 
-  it('Keys shows the keys, plan usage and old token files, with no Connect', async () => {
+  it('Keys shows the keys and old token files, no plan usage, with no Connect', async () => {
     const { api } = fakeApi();
     const removeStoredToken = vi.fn(async (_h: string) => undefined);
     let left = true;
@@ -223,10 +239,10 @@ describe('the Settings page', () => {
     // No Connect anywhere.
     expect(container.querySelector('.connect-step:not(.key-row)')).toBeNull();
     expect([...container.querySelectorAll('button')].some((b) => /^connect/i.test(b.textContent ?? ''))).toBe(false);
-    // Plan usage per tool: a reading, or not known yet.
-    const plans = container.querySelector('[aria-label="Plan usage"]')!;
-    expect(plans.querySelector('[data-harness="claude"] [role="meter"]')).not.toBeNull();
-    expect(plans.querySelector('[data-harness="codex"]')!.textContent).toContain('not known yet');
+    // Plan usage is shown elsewhere, never here.
+    expect(container.querySelector('[aria-label="Plan usage"], [role="meter"]')).toBeNull();
+    // Two groups, each under its heading.
+    expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['API keys', 'Old stored tokens']);
     // No line points at another tab.
     expect(container.querySelector('.pg-main a')).toBeNull();
     // The old token file: Remove asks first, then removes it, and the group goes.
@@ -240,6 +256,8 @@ describe('the Settings page', () => {
     await flush();
     expect(removeStoredToken).toHaveBeenCalledWith('claude');
     expect(container.querySelector('[aria-label="Old stored tokens"]')).toBeNull();
+    // One group left: no heading.
+    expect(container.querySelector('.pg-main .pg-ctl-h')).toBeNull();
   });
 
   it('Keys says so on a service that keeps none, and a failed read says why and reads again', async () => {
@@ -287,23 +305,16 @@ describe('the Settings page', () => {
     expect(container.textContent).toContain('Sandbox');
   });
 
-  it('has seven tabs, a plain control for every setting, and no Grants', async () => {
+  it('has six tabs by name alone, a plain control for every setting, and no Grants', async () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const parts = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.getAttribute('data-part'));
-    expect(parts).toEqual(['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced']);
-    // Each tab by its short name and one-line subtitle.
-    const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => [x.querySelector('.pr-n')!.textContent, x.querySelector('.pr-m2')!.textContent]);
-    expect(heads).toEqual([
-      ['Sandbox', 'What agents may do in Sandbox sessions'],
-      ['Agents', 'What agents may do, in every mode'],
-      ['Limits', 'How much agents may spend'],
-      ['Machines', 'The machines that run turns'],
-      ['Context', 'What every turn is told and carries'],
-      ['Keys', 'API keys and plan usage'],
-      ['Advanced', 'The whole policy, as JSON'],
-    ]);
+    expect(parts).toEqual(['sandbox', 'agents', 'limits', 'context', 'keys', 'advanced']);
+    // Each tab by its name alone: no line under it.
+    const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.textContent);
+    expect(heads).toEqual(['Sandbox', 'Agents', 'Limits', 'Context', 'Keys', 'Advanced']);
+    expect(container.querySelector('.pg-list .pr-m2')).toBeNull();
     // No OS differences anywhere on the page.
     for (const g of parts) {
       await pick(container, `[data-part="${g}"]`);
@@ -320,9 +331,8 @@ describe('the Settings page', () => {
     expect([...SETTINGS_CONTROLS].sort()).toEqual(Object.keys(flatPolicy(policy())).filter((k) => !advancedOnly.includes(k)).sort());
     const groups: Record<string, string[]> = {
       sandbox: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
-      agents: ['agent_api.apply', 'always_off'],
-      limits: ['limits.max_cost_usd_per_tree'],
-      machines: ['workspaces.put_away_after_minutes'],
+      agents: ['agent_api.apply'],
+      limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes'],
       context: ['context.history_budget', 'instructions'],
     };
     for (const [g, keys] of Object.entries(groups)) {
@@ -341,7 +351,7 @@ describe('the Settings page', () => {
     expect((container.querySelector('input[name="limits.max_cost_usd_per_tree"]') as HTMLInputElement).value).toBe('0');
     // The rules split into a Commands group and a Tools group.
     await pick(container, '[data-part="sandbox"]');
-    expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply only to Sandbox sessions. Direct and Copy sessions have none.');
+    expect(container.querySelector('.pg-side')!.textContent).toContain('These rules apply only to Sandbox sessions. Direct and Copy sessions have none.');
     expect(container.textContent).not.toContain('Permissions');
     expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['Commands', 'Tools']);
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
@@ -363,21 +373,22 @@ describe('the Settings page', () => {
     await pick(container, '[data-part="context"]');
     expect(container.querySelector('[data-key="context.history_budget"]')).toBeNull();
     expect(container.querySelector('textarea[name="instructions"]')).not.toBeNull();
-    await pick(container, '[data-part="machines"]');
+    await pick(container, '[data-part="limits"]');
     expect(container.querySelector('[data-key="workspaces.put_away_after_minutes"]')).toBeNull();
   });
 
-  it('puts Agents may apply and the always-allowed line in the Agents group, true in every mode', async () => {
+  it('puts Agents may apply on Agents, with one line, true in every mode', async () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     await pick(container, '[data-part="agents"]');
-    expect(container.querySelector('.pg-main .pg-lead')!.textContent).toBe('These rules apply to every turn, in every mode.');
+    expect(container.querySelector('[data-key="agent_api.apply"] .pg-note')!.textContent).toBe(
+      "An agent may apply a turn's changes to your folder, in every mode. You always may."
+    );
     expect(container.querySelector('[data-key="agent_api.apply"] .pg-dflt')!.textContent).toBe('(default)');
-    expect(container.textContent).toContain('Agents may always read, list agents, start, review, stop and rename');
+    expect(container.querySelector('.pg-side')).toBeNull();
     await pick(container, '[data-part="sandbox"]');
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
-    expect(container.textContent).not.toContain('Agents may always read');
   });
 
   it('says plainly that the default rules hold nothing', async () => {
@@ -479,16 +490,17 @@ describe('the Settings page', () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="machines"]');
+    await pick(container, '[data-part="limits"]');
     const at = 'workspaces.put_away_after_minutes';
+    expect(container.querySelector(`[data-key="${at}"] .pg-note`)!.textContent).toBe(PUT_AWAY_LINE);
     await setValue(container.querySelector(`input[name="${at}"]`), '1.5');
     expect(container.querySelector(`[data-key="${at}"] .form-error`)!.textContent).toBe('A whole number, 0 or more.');
-    expect(button(container, 'Save machines')!.disabled).toBe(true);
+    expect(button(container, 'Save limits')!.disabled).toBe(true);
     await setValue(container.querySelector(`input[name="${at}"]`), '-1');
-    expect(button(container, 'Save machines')!.disabled).toBe(true);
+    expect(button(container, 'Save limits')!.disabled).toBe(true);
     await setValue(container.querySelector(`input[name="${at}"]`), '45');
     expect(container.querySelector(`[data-key="${at}"] .form-error`)).toBeNull();
-    await click(button(container, 'Save machines'));
+    await click(button(container, 'Save limits'));
     await flush();
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { put_away_after_minutes: 45 } });
   });
@@ -727,13 +739,12 @@ describe('the Settings page', () => {
     expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
     expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Sandbox');
     expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
-    // The policy as saved, nested keys by their dotted path.
+    // A tab with nothing to explain has no right column: the middle one is wide.
     await pick(container, '[data-part="advanced"]');
-    const saved = container.querySelector('[aria-label="Saved policy"]')!.textContent!;
-    expect(saved).toContain('limits.max_cost_usd_per_tree0');
-    expect(saved).toContain('context.history_budget0.4');
-    expect(saved).toContain('forbidgit push');
-    expect(saved).toContain('home_filesnone');
+    expect(container.querySelector('.pg-side')).toBeNull();
+    expect(container.querySelector('.pg-main.wide')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Saved policy"]')).toBeNull();
+    expect((container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement).value).toContain('"forbid"');
   });
 
   // Folder is the isolation key in two choices: "none" is Your folder, any
@@ -745,7 +756,7 @@ describe('the Settings page', () => {
     await flush();
     expect(container.querySelector('[data-part="config"]')).toBeNull();
     expect(container.textContent).not.toContain('Config');
-    for (const part of ['sandbox', 'agents', 'limits', 'machines', 'context', 'keys', 'advanced']) {
+    for (const part of SETTINGS_TABS) {
       await pick(container, `[data-part="${part}"]`);
       expect(container.querySelector('[data-key="home_files"]')).toBeNull();
       expect(container.querySelector('textarea[name="home_files"]')).toBeNull();
@@ -799,54 +810,23 @@ describe('the Settings page', () => {
     expect(state.instructions).toBe('Be kind.');
   });
 
-  it('Agents shows Agents may apply, and what each tool always has off, read only', async () => {
+  it('Agents may apply saves only its key', async () => {
     const { api } = fakeApi();
-    const harnesses = vi.fn(async () => [
-      { name: 'claude', label: 'Claude Code', found: true, always_off: [{ what: 'its own subagents' }] },
-      { name: 'codex', label: 'Codex', found: true, always_off: ['its own subagents', 'ChatGPT apps and plugins'] },
-      { name: 'agy', label: 'Antigravity', found: true, always_off: [{ what: 'its own subagents', can: false }] },
-      { name: 'opencode', label: 'OpenCode', found: true },
-    ]);
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} harnesses={harnesses} />);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     await pick(container, '[data-part="agents"]');
-    await flush();
-    const box = container.querySelector('textarea[name="always_off"]') as HTMLTextAreaElement;
-    expect(box.readOnly).toBe(true);
-    expect(box.disabled).toBe(true);
-    expect(box.value.split('\n')).toEqual([
-      'Claude Code: its own subagents',
-      'Codex: its own subagents',
-      'Codex: ChatGPT apps and plugins',
-      'Antigravity: its own subagents. Cannot be turned off.',
-    ]);
-    // A service that does not say leaves the field empty.
-    const { container: bare } = await render(<SettingsPage api={api} onBack={() => {}} harnesses={async () => [{ name: 'claude', found: true }]} />);
-    await flush();
-    await pick(bare, '[data-part="agents"]');
-    await flush();
-    expect((bare.querySelector('textarea[name="always_off"]') as HTMLTextAreaElement).value).toBe('');
-    // Agents may apply saves only its key.
     await click(container.querySelector('[data-key="agent_api.apply"] button, [data-key="agent_api.apply"] [role="switch"]'));
     await click(button(container, 'Save agents'));
     await flush();
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ agent_api: { apply: true } });
   });
 
-  it('writes one line per thing a tool always has off', () => {
-    expect(alwaysOffLine('Codex', 'apps')).toBe('Codex: apps');
-    // S2's why is a full sentence naming the tool: it is the line.
-    expect(alwaysOffLine('Claude Code', { what: 'subagents', why: "Claude Code's own subagents are off in every mode.", can: true })).toBe(
-      "Claude Code's own subagents are off in every mode."
-    );
-  });
-
   it('opens the tab its address names, and choosing a tab changes the address', async () => {
-    window.history.replaceState(null, '', '/settings#machines');
+    window.history.replaceState(null, '', '/settings#limits');
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('machines');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('limits');
     await pick(container, '[data-part="keys"]');
     expect(window.location.pathname + window.location.hash).toBe('/settings#keys');
     expect(container.querySelector('.pg-list [data-part="keys"]')!.getAttribute('href')).toBe('/settings#keys');

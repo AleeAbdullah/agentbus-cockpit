@@ -26,6 +26,7 @@ interface AgentsColumnProps {
   // Given only when the source serves apps (GET /api/v0/tools): opens the Apps page.
   onApps?: () => void;
   // Given only when the source keeps settings: opens the Settings page.
+  onMachines?: () => void;
   onSettings?: () => void;
   // The service's build, from GET /api/v0/version, shown on the AgentBus card.
   version?: string;
@@ -53,6 +54,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onEditAgent,
   onRemoveAgent,
   onApps,
+  onMachines,
   onSettings,
   version,
   subscriptions,
@@ -146,6 +148,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
       <ColumnFoot
         current="cockpit"
         onApps={onApps}
+        onMachines={onMachines}
         onSettings={onSettings}
         version={version}
         sourceLabel={sourceLabel}
