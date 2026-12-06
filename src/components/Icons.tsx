@@ -1,14 +1,48 @@
 import React from 'react';
 import { WorkspaceMode } from '../types';
-import { Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileDiff, Lock, Plus, ShieldCheck, X } from 'lucide-react';
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  FileDiff,
+  LayoutGrid,
+  Lock,
+  Menu,
+  MessageSquare,
+  Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Plus,
+  Server,
+  Settings,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 
 // The cockpit's icons, from Lucide (thin-stroke, ISC), re-exported under the
-// cockpit's own names so callers do not change. Sizes match the hand-drawn
-// originals they replaced; colour is currentColor.
+// cockpit's own names so callers do not change. Every action icon lives here,
+// one icon per action; colour is currentColor.
 
 export const ChevIcon: React.FC = () => <ChevronRight size={12} strokeWidth={2} aria-hidden="true" />;
 
 export const DownIcon: React.FC = () => <ChevronDown size={12} strokeWidth={2} aria-hidden="true" />;
+
+export const BackIcon: React.FC = () => <ChevronLeft size={14} strokeWidth={2} aria-hidden="true" />;
+
+export const MenuIcon: React.FC = () => <Menu size={14} strokeWidth={1.9} aria-hidden="true" />;
+
+export const PencilIcon: React.FC = () => <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />;
+
+export const ArrowDownIcon: React.FC = () => <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />;
+
+export const FoldCloseIcon: React.FC = () => <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden="true" />;
+
+export const FoldOpenIcon: React.FC = () => <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden="true" />;
 
 export const HintIcon: React.FC = () => <CircleAlert size={14} strokeWidth={2} aria-hidden="true" />;
 
@@ -20,12 +54,22 @@ export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
 
+// ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
+export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
+
 // LockIcon marks a closed or archived conversation: it takes no more messages,
 // or is hidden from the list.
-export const LockIcon: React.FC = () => <Lock size={13} strokeWidth={1.8} aria-hidden="true" />;
+export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 // UnappliedIcon marks a workspace with changes not applied to the folder yet.
 export const UnappliedIcon: React.FC = () => <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" />;
+
+// Navigation icons for the left column's foot nav.
+export const CockpitNavIcon = Monitor;
+export const AppsNavIcon = LayoutGrid;
+export const MachinesNavIcon = Server;
+export const SettingsNavIcon = Settings;
+export const FeedbackNavIcon = MessageSquare;
 
 export const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   const [copied, setCopied] = React.useState(false);
@@ -66,12 +110,12 @@ export const SessionStatus: React.FC<{ running?: boolean; mode?: WorkspaceMode; 
       {running ? <i className="live" title="Running" aria-label="Running" /> : null}
       {mode && mode !== 'direct' ? (
         <span className="s-ic s-sandbox" title={MODE_TIP[mode]} aria-label={mode === 'sandbox' ? 'Sandbox' : 'Copy'}>
-          <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />
+          <ShieldIcon />
         </span>
       ) : null}
       {lock ? (
         <span className="s-ic s-lock" title={lock} aria-label={lock}>
-          <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
+          <LockIcon />
         </span>
       ) : null}
     </span>

@@ -23,8 +23,9 @@ interface PageFrameProps {
   onDisconnect?: () => void;
   disconnectLabel?: string;
   // The left column holds only the list to pick from; the foot is the shared
-  // ColumnFoot, the same as the cockpit's.
+  // ColumnFoot, the same as the cockpit's. listAction sits beside its title.
   list: React.ReactNode;
+  listAction?: React.ReactNode;
   // The middle column (what was picked) and the right one (its detail).
   // Without side, the middle column takes the width.
   main: React.ReactNode;
@@ -49,6 +50,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
   onDisconnect,
   disconnectLabel,
   list,
+  listAction,
   main,
   side,
 }) => (
@@ -56,6 +58,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
     <aside className="pg-list">
       <header className="colhead">
         <h1 className="colhead-title">{title}</h1>
+        {listAction}
       </header>
       <div className="colbody">{list}</div>
       {subtitle && <p className="pg-foot-note">{subtitle}</p>}

@@ -122,11 +122,11 @@ describe('turns at once on each machine row', () => {
     });
   }
 
-  it('shows the number, busy and waiting, and the default until someone sets it', async () => {
+  it('shows the number, busy and waiting, with no default marker', async () => {
     const r = await render(<MachinesView runners={[m({})]} error={null} setTurnsAtOnce={vi.fn()} />);
     const row = r.container.querySelector('[data-runner="run_a"]')!;
     expect((row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement).value).toBe('5');
-    expect(row.textContent).toContain('default');
+    expect(row.textContent).not.toContain('(default)');
     const cells = [...row.querySelectorAll('td')].map((x) => x.textContent);
     expect(cells.slice(-2)).toEqual(['2', '1']);
     // Nothing typed: no Save, and no Default (it is the default).

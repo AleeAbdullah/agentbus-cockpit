@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { DownIcon } from './Icons';
+import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
 // The cockpit's own controls. Every select, checkbox, switch and segmented
 // choice in the cockpit is one of these, so they look and behave the same
@@ -427,6 +426,73 @@ export const FoldButton: React.FC<{ folded: boolean; name: string; onToggle: () 
     aria-label={folded ? `Show ${name}` : `Hide ${name}`}
     title={folded ? `Show ${name}` : `Hide ${name}`}
   >
-    {folded ? <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden="true" /> : <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden="true" />}
+    {folded ? <FoldOpenIcon /> : <FoldCloseIcon />}
   </button>
 );
+
+// NewButton is the one "+ New" button beside each column or page header
+// wherever a screen creates something.
+export const NewButton: React.FC<{
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+}> = ({ label, onClick, disabled, className }) => (
+  <Button kind="quiet" className={className} onClick={onClick} disabled={disabled} aria-label={label} title={label}>
+    <PlusIcon />
+    New
+  </Button>
+);
+
+// SaveReset is the one Save and Reset pair on every page that edits
+// something. Reset appears only while there are unsaved changes and restores
+// what is stored. Labels are always "Save" and "Reset".
+export const SaveReset: React.FC<{
+  dirty: boolean;
+  saving?: boolean;
+  canSave?: boolean;
+  onSave: () => void;
+  onReset: () => void;
+  small?: boolean;
+  hideCleanSave?: boolean;
+  saveClassName?: string;
+  resetClassName?: string;
+}> = ({
+  dirty,
+  saving = false,
+  canSave = true,
+  onSave,
+  onReset,
+  small,
+  hideCleanSave = false,
+  saveClassName,
+  resetClassName,
+}) => {
+  if (!dirty && hideCleanSave) return null;
+  return (
+    <span className="save-reset">
+      {dirty && (
+        <Button
+          kind="secondary"
+          small={small}
+          className={`pg-reset${resetClassName ? ` ${resetClassName}` : ''}`}
+          disabled={saving}
+          onClick={onReset}
+        >
+          Reset
+        </Button>
+      )}
+      {(dirty || !hideCleanSave) && (
+        <Button
+          kind="primary"
+          small={small}
+          className={`pg-save${saveClassName ? ` ${saveClassName}` : ''}`}
+          disabled={saving || !dirty || !canSave}
+          onClick={onSave}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+      )}
+    </span>
+  );
+};

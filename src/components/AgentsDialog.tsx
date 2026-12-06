@@ -3,9 +3,10 @@ import { Button, Combo, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 import { harnessName, PRODUCT } from "../words";
-import { AccessOption, AgentFields, Harness, ModelList, SavedAgent } from "../types";
-import { ConnectStep, SubscriptionApi } from "./ConnectStep";
-import { APIKey, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
+import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent } from "../types";
+import { CardHead } from "./ConnectStep";
+import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
+import { ownSignIn } from "./SignInDot";
 
 // The "+ Agent" form, and the same form to edit a saved agent: Harness,
 // then Access (only what that harness offers), then Model (what that harness
@@ -24,9 +25,14 @@ interface AgentsDialogProps {
   edit?: SavedAgent;
   // Called after a save, so other screens can list the agents again.
   onChanged?: () => void;
-  // A control that adds the person's own subscription to their runners'
-  // calls: the Connect step of a subscription agent.
-  subscriptions?: SubscriptionApi;
+  // The keys control keeps: the key row of an agent on OpenRouter or a
+  // vendor's API key.
+  subscriptions?: KeysApi;
+  // The machines and what each reports of its CLIs' own sign-ins: an agent
+  // on a plan uses its tool's own sign-in on the machine that runs the turn.
+  machines?: RunnerInfo[];
+  // The agent on edit was changed elsewhere since the form opened.
+  stale?: boolean;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
   // models), offered beside the harness's own. Absent: only those.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
@@ -147,6 +153,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   edit,
   onChanged,
   subscriptions,
+  machines,
+  stale,
   loadModels,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
@@ -348,11 +356,16 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ? `${PRODUCT} adds your OpenRouter key to each call.`
                     : apiKey
                       ? `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
-                      : `${PRODUCT} adds your ${hName} sign-in to each call.`}
+                      : `Uses ${hName}'s own sign-in on the machine that runs the turn.`}
                 </span>
               </div>
-              {subscriptions && form.access === "subscription" && form.harness && (
-                <ConnectStep key={form.harness} harness={form.harness} api={subscriptions} inForm />
+              {form.access === "subscription" && form.harness && (
+                <OwnSignInCard
+                  harness={form.harness}
+                  name={hName}
+                  machines={machines}
+                  keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
+                />
               )}
               {subscriptions && openRouter && <OpenRouterKey api={subscriptions} />}
               {subscriptions && apiKey && access?.key_name && (
@@ -435,6 +448,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   autoComplete="off"
                 />
               </label>
+              {stale && !busy && (
+                <Notice kind="warn" className="ad-stale" role="status">
+                  Changed elsewhere since you opened it. Saving writes what this form holds.
+                </Notice>
+              )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
                 <Button kind="primary" type="submit" className="ad-save" disabled={busy || !form.harness || !form.access}>
@@ -445,5 +463,32 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           </form>
         )}
     </Dialog>
+  );
+};
+
+// OwnSignInCard is an agent on a plan's sign-in, as the machines report it:
+// its tool's own sign-in on each machine that runs turns. Nothing to connect
+// here: the person signs in to the tool on that machine. Where no machine
+// reports a sign-in and the harness offers a key, the line says so.
+const OwnSignInCard: React.FC<{
+  harness: string;
+  name: string;
+  machines?: RunnerInfo[];
+  keysOffered: boolean;
+}> = ({ harness, name, machines, keysOffered }) => {
+  const own = ownSignIn(harness, machines);
+  if (!own) return null;
+  const ok = own.yes.length > 0;
+  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : "no report";
+  const on = ok ? own.yes : own.no;
+  return (
+    <div className="connect-step own-signin" data-harness={harness} data-phase={ok ? "signed-in" : "not-signed-in"}>
+      <CardHead name={name} ok={ok} state={state} detail={on.length > 0 ? `on ${on.join(", ")}` : undefined} />
+      {!ok && (
+        <span className="nd-note">
+          Sign in to {name} on the machine that runs the turn{keysOffered ? ", or pick a key under Access" : ""}.
+        </span>
+      )}
+    </div>
   );
 };

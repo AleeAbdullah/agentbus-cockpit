@@ -1,6 +1,6 @@
 import React from 'react';
 import { NextStep as Step } from '../data/nextStep';
-import { SESSION } from '../words';
+import { harnessName, SESSION } from '../words';
 import { Button } from './Controls';
 import { HintIcon } from './Icons';
 import { Notice } from './Notice';
@@ -10,23 +10,28 @@ import { Notice } from './Notice';
 export const NextStep: React.FC<{
   step: Step;
   onAddAgent?: () => void;
-  onConnect?: (agentId: string) => void;
+  // Opens where the agent signs in: Machines for a plan, Keys for a key.
+  onSignIn?: (agentId: string) => void;
   onNewSession?: (agentId?: string) => void;
-}> = ({ step, onAddAgent, onConnect, onNewSession }) => {
+}> = ({ step, onAddAgent, onSignIn, onNewSession }) => {
   let text: string;
   let label: string;
   let act: (() => void) | undefined;
   switch (step.kind) {
     case 'add-agent':
-      text = `Add your first agent, then connect it to start a ${SESSION}.`;
+      text = `Add your first agent to start a ${SESSION}.`;
       label = 'Add agent';
       act = onAddAgent;
       break;
-    case 'connect':
-      text = `Connect ${step.agent.name} to start a ${SESSION}.`;
-      label = 'Connect';
-      act = onConnect && (() => onConnect(step.agent.id));
+    case 'sign-in': {
+      const plan = step.agent.access === 'subscription';
+      text = plan
+        ? `Sign in to ${harnessName(step.agent.harness)} on the machine that runs the turn, then start a ${SESSION}.`
+        : `Set ${step.agent.name}'s key to start a ${SESSION}.`;
+      label = plan ? 'Machines' : 'Keys';
+      act = onSignIn && (() => onSignIn(step.agent.id));
       break;
+    }
     default:
       text = `Start a ${SESSION}: pick a folder and send a first message.`;
       label = `New ${SESSION}`;

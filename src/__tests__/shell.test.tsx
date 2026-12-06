@@ -361,7 +361,7 @@ describe('The event stream', () => {
     r.unmount();
   });
 
-  it('is given back on the Settings page, and opens again back in the cockpit', async () => {
+  it('stays open on the Settings page, where a settings change reads the tab again', async () => {
     const svc = fakeService({ events: finishedTurn() });
     // The settings routes, so the page shows.
     const base = svc.fn.getMockImplementation()!;
@@ -384,7 +384,7 @@ describe('The event stream', () => {
     await follow('Settings');
     expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
     expect(r.container.querySelector('[data-part="sandbox"][aria-current="true"]')).not.toBeNull();
-    expect(svc.openStreams()).toBe(0);
+    expect(svc.openStreams()).toBe(1);
     await follow('Cockpit');
     expect(svc.openStreams()).toBe(1);
     r.unmount();

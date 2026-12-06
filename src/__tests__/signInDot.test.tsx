@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // A sign-in dot on each saved agent, and beside the picker near Send: green
-// when its tool is connected, yellow when it is not; a click opens Settings
-// on Subscriptions.
+// when it can run, yellow when it cannot yet. An agent on a plan reads its
+// tool's own sign-in from what the machines report; one on a key reads the
+// keys. A click opens Machines for a plan, Keys for a key.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { signInOf } from '../components/SignInDot';
-import { CockpitEvent, DataSource, SavedAgent, SubscriptionList } from '../types';
+import { CockpitEvent, DataSource, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
 import { choose, click, ev, flush, liveReplay, render, unmountAll } from './helpers';
 
 const SAVED: SavedAgent[] = [
@@ -15,12 +16,27 @@ const SAVED: SavedAgent[] = [
   { id: 'or', name: 'Router', harness: 'claude', access: 'openrouter', key_env: 'OPENROUTER_API_KEY' },
 ];
 
+// Since 0.6.11 the list says nothing of a connection: a plan's sign-in is
+// on its machine.
 const SUBS: SubscriptionList = {
-  subscriptions: [
-    { harness: 'claude', connected: true, expired: false },
-    { harness: 'codex', connected: false, expired: false },
-  ],
+  subscriptions: [{ harness: 'claude' }, { harness: 'codex' }] as SubscriptionList['subscriptions'],
 };
+
+// One machine: Claude Code signed in there, Codex installed but not.
+const MACHINES: RunnerInfo[] = [
+  {
+    id: 'r1',
+    name: 'mac',
+    role: 'runner',
+    online: true,
+    last_seen: '2026-12-06T10:00:00Z',
+    labels: [],
+    harnesses: [
+      { name: 'claude', found: true, login: 'yes' },
+      { name: 'codex', found: true, login: 'no' },
+    ],
+  },
+];
 
 // One finished turn on codex, so the picker starts on Codex.
 function events(): CockpitEvent[] {
@@ -43,9 +59,7 @@ function source(subs: SubscriptionList = SUBS, agents: () => SavedAgent[] = () =
     listAgents: async () => agents(),
     sendMessage: vi.fn(async (id: string) => ({ session: id, turn: 'Tnext', state: 'running' as const })),
     listSubscriptions,
-    connectSubscription: vi.fn(),
-    getConnect: vi.fn(),
-    connectInput: vi.fn(),
+    listRunners: async () => MACHINES,
     getSettings: async () => ({ value: { version: 1 } as never, etag: '"1"' }),
     getPolicy: async () => ({ value: {}, etag: '"1"' }),
     patchPolicy: async (p) => ({ value: p, etag: '"1"' }),
@@ -77,18 +91,20 @@ afterEach(() => {
 describe('signInOf', () => {
   const claude = SAVED[0];
   const router = SAVED[2];
-  it('is green when the tool is connected, and says so', () => {
-    expect(signInOf(claude, SUBS)).toEqual({ ok: true, title: 'Claude Code is connected' });
+  it('is green when a machine reports the tool signed in, and names it', () => {
+    expect(signInOf(claude, SUBS, MACHINES)).toEqual({ ok: true, title: 'Claude Code is signed in on mac' });
   });
-  it('is yellow when the tool is not connected, or its sign-in expired', () => {
-    expect(signInOf(SAVED[1], SUBS)).toEqual({ ok: false, title: 'Codex is not connected — open Machines to connect' });
-    expect(signInOf(claude, { subscriptions: [] })?.ok).toBe(false);
-    const expired = signInOf(claude, { subscriptions: [{ harness: 'claude', connected: true, expired: true }] });
-    expect(expired).toEqual({ ok: false, title: "Claude Code's sign-in expired — open Machines to connect again" });
+  it('is yellow when the machines report the tool not signed in, and never says connect', () => {
+    const no = signInOf(SAVED[1], SUBS, MACHINES);
+    expect(no).toEqual({ ok: false, title: 'Codex is not signed in on mac' });
+    expect(no!.title).not.toMatch(/connect/i);
   });
-  it('shows nothing for a subscription agent until the subscriptions are read, or when the service keeps none', () => {
-    expect(signInOf(claude, undefined)).toBeUndefined();
-    expect(signInOf(claude, null)).toBeUndefined();
+  it('shows nothing for a plan agent until the machines are read, when there are none, or none reports', () => {
+    expect(signInOf(claude, SUBS, undefined)).toBeUndefined();
+    expect(signInOf(claude, SUBS, null)).toBeUndefined();
+    expect(signInOf(claude, SUBS, [])).toBeUndefined();
+    const unknown = [{ ...MACHINES[0], harnesses: [{ name: 'claude', found: true, login: 'unknown' }] }];
+    expect(signInOf(claude, SUBS, unknown)).toBeUndefined();
   });
   it('is green for an OpenRouter agent with a key set in Settings or in its environment variable', () => {
     expect(signInOf(router, SUBS)).toEqual({ ok: false, title: 'OpenRouter key is not set — open Settings to add it' });
@@ -114,11 +130,11 @@ describe('the sign-in dot in the cockpit', () => {
     const ok = rowDot(r.container, 'claude')!;
     expect(ok.getAttribute('data-signin')).toBe('ok');
     expect(ok.classList.contains('pending')).toBe(false);
-    expect(ok.getAttribute('title')).toBe('Claude Code is connected');
+    expect(ok.getAttribute('title')).toBe('Claude Code is signed in on mac');
     const no = rowDot(r.container, 'codex')!;
     expect(no.getAttribute('data-signin')).toBe('no');
     expect(no.classList.contains('pending')).toBe(true);
-    expect(no.getAttribute('title')).toBe('Codex is not connected — open Machines to connect');
+    expect(no.getAttribute('title')).toBe('Codex is not signed in on mac');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
     // No Connect button on agents.
     expect([...r.container.querySelectorAll('#agents button')].some((b) => /connect/i.test(b.textContent ?? ''))).toBe(false);
@@ -202,14 +218,13 @@ describe('the sign-in dot in the cockpit', () => {
   it('shows the picked agent’s dot beside the picker near Send, and follows the pick', async () => {
     const { src } = source();
     // A plan agent's dot opens Machines, where each machine's login is.
-    src.listRunners = async () => [];
     const r = await render(<App dataSource={src} />);
     await waitFor(() => sendDot(r.container) !== null, 'the send-box dot');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
-    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not connected — open Machines to connect');
+    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not signed in on mac');
     await choose(r.container, 'next_agent', 'claude');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('ok');
-    expect(sendDot(r.container)!.getAttribute('title')).toBe('Claude Code is connected');
+    expect(sendDot(r.container)!.getAttribute('title')).toBe('Claude Code is signed in on mac');
     await choose(r.container, 'next_agent', 'codex');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
     await click(sendDot(r.container));

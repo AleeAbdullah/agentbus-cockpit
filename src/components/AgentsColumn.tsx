@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { SavedAgent, SubscriptionList } from '../types';
+import { RunnerInfo, SavedAgent, SubscriptionList } from '../types';
 import { ColumnFoot } from './ColumnFoot';
-import { PlusIcon } from './Icons';
 import { PlanUsage, usageOf } from './PlanUsage';
 import { SignInDot, signInOf } from './SignInDot';
-import { Button, FoldButton } from './Controls';
+import { Button, FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
 
 interface AgentsColumnProps {
@@ -35,6 +34,9 @@ interface AgentsColumnProps {
   // the first read, null when the service keeps none. onOpenSignIn opens
   // the Settings tab where the agent's key or login is.
   subscriptions?: SubscriptionList | null;
+  // The machines and what each reports of its CLIs' own sign-ins, for the
+  // dot of an agent on a plan.
+  machines?: RunnerInfo[] | null;
   onOpenSignIn?: (agent: SavedAgent) => void;
 }
 
@@ -58,6 +60,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onSettings,
   version,
   subscriptions,
+  machines,
   onOpenSignIn,
 }) => {
   // The agent whose Remove asks first, as every remove does; its answer and
@@ -70,12 +73,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
       <header className="colhead">
         <FoldButton folded={folded} name="agents" onToggle={() => setFolded((f) => !f)} />
         <div className="colhead-title">Agents</div>
-        {onAddAgent && (
-          <Button kind="quiet" className="add-agent" onClick={onAddAgent} aria-label="Add agent" title="Add agent">
-            <PlusIcon />
-            New
-          </Button>
-        )}
+        {onAddAgent && <NewButton className="add-agent" label="Add agent" onClick={onAddAgent} />}
       </header>
       <div className="colbody">
         {agents.length === 0 && (
@@ -87,7 +85,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
             <>
               <span className={`mark ${a.harness}`}>
                 {agentMark(a)}
-                <SignInDot signIn={signInOf(a, subscriptions)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
+                <SignInDot signIn={signInOf(a, subscriptions, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
               </span>
               <span className="ag-t">
                 <b>{a.name}</b>

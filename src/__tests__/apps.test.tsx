@@ -158,7 +158,7 @@ describe('the Apps page', () => {
     const { api, store } = fakeApi([def('list_turns')]);
     const r = await render(<AppsPage api={api} onBack={() => {}} />);
     await flush();
-    await click(button(r.container, '+ App'));
+    await click(button(r.container, 'New'));
     const ta = r.container.querySelector('textarea.apps-text');
     expect(ta).not.toBeNull();
     await setTextarea(ta, JSON.stringify(def('my_tool')));
@@ -194,7 +194,7 @@ describe('the Apps page', () => {
     const r = await render(<AppsPage api={api} onBack={() => {}} />);
     await flush();
     // The initial list is still pending; add an app (its refresh is read #2).
-    await click(button(r.container, '+ App'));
+    await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('my_tool')));
     await click(button(r.container, 'Add app'));
     await flush();
@@ -226,7 +226,7 @@ describe('the Apps page', () => {
     };
     const r = await render(<AppsPage api={api} onBack={() => {}} />);
     await flush();
-    await click(button(r.container, '+ App'));
+    await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('my_tool')));
     await click(button(r.container, 'Add app'));
     await flush();
@@ -235,7 +235,7 @@ describe('the Apps page', () => {
     expect((r.container.querySelector('textarea.apps-text') as HTMLTextAreaElement).disabled).toBe(true);
     expect(button(r.container, 'Adding…')!.disabled).toBe(true);
     expect(button(r.container, 'Cancel')!.disabled).toBe(true);
-    expect(button(r.container, '+ App')!.disabled).toBe(true);
+    expect(button(r.container, 'New')!.disabled).toBe(true);
     for (const row of rows(r.container)) expect((row as HTMLButtonElement).disabled).toBe(true);
     // It lands: the list refreshes, the form closes and the new app is picked.
     await act(async () => releaseAdd());
@@ -248,7 +248,7 @@ describe('the Apps page', () => {
     const { api, store } = fakeApi([def('list_turns')]);
     const r = await render(<AppsPage api={api} onBack={() => {}} />);
     await flush();
-    await click(button(r.container, '+ App'));
+    await click(button(r.container, 'New'));
     // A name already served: the fake refuses with the service's words.
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('list_turns')));
     await click(button(r.container, 'Add app'));
@@ -261,7 +261,7 @@ describe('the Apps page', () => {
     const { api, store } = fakeApi([]);
     const r = await render(<AppsPage api={api} onBack={() => {}} />);
     await flush();
-    await click(button(r.container, '+ App'));
+    await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), '{ not json');
     await click(button(r.container, 'Add app'));
     await flush();

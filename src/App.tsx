@@ -17,7 +17,6 @@ import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
-import { SubscriptionApi } from './components/ConnectStep';
 import { KeysApi } from './components/OpenRouterKey';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
@@ -151,6 +150,25 @@ const TURN_DATA_KINDS = new Set([
   'workspace.discarded',
   'run.ended',
 ]);
+
+// The settings a settings.changed event can name, each read again when one
+// does. After a gap in the stream all are read again: a change in the gap
+// was not seen.
+const SETTINGS_NAMES = ['agents', 'permissions', 'instructions'];
+
+// bumpSettings counts one more change of each name: a reader of a setting
+// reads it again when its count moves.
+function bumpSettings(cur: Record<string, number>, names: string[]): Record<string, number> {
+  const next = { ...cur };
+  for (const n of names) next[n] = (next[n] ?? 0) + 1;
+  return next;
+}
+
+// agentNamed says a settings.changed of agents names agent id: its keys are
+// agent ids, or id.field such as a_1234.model.
+function agentNamed(keys: unknown, id: string): boolean {
+  return Array.isArray(keys) && keys.some((k) => k === id || (typeof k === 'string' && k.startsWith(`${id}.`)));
+}
 
 // Whether a streamed event changes the turn list of `session`.
 function changesTurns(event: CockpitEvent, session: string): boolean {
@@ -309,8 +327,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   agentsMenuRef.current = agentsMenu && columns.narrow;
 
 
-  // The agents form: closed (null), or open for a new agent or on one to edit.
-  const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent } | null>(null);
+  // The agents form: closed (null), or open for a new agent or on one to
+  // edit. stale: the agent on edit was changed elsewhere since it opened.
+  const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean } | null>(null);
+  // How many settings.changed events named each setting (agents,
+  // permissions, instructions). One rule: whatever an event names, its
+  // reader reads again from the API, so a change made anywhere shows at once.
+  const [settingsChanges, setSettingsChanges] = useState<Record<string, number>>({});
   // The page on screen: the cockpit, /apps, /machines or /settings.
   const [page, goPage] = usePage();
   // The saved agents: the rows of the Agents column, the picker beside Send
@@ -660,7 +683,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // before it first says, and for a source that does not stream.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
   const pageShown = ownPageShown(page, dataSource);
-  const streamOn = tabShown && !pageShown;
+  // Settings keeps the stream: a settings.changed on it reads the tab again.
+  const streamOn = tabShown && (!pageShown || page === 'settings');
   useEffect(() => {
     if (!dataSource.subscribe || !streamOn) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -669,6 +693,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       (event) => {
         noteEventTime(event.time);
         refreshNow();
+        // A settings change has no session: whatever it names is read again.
+        if (event.kind === 'settings.changed') {
+          const name = typeof event.setting === 'string' ? event.setting : '';
+          if (name) setSettingsChanges((cur) => bumpSettings(cur, [name]));
+          if (name === 'agents') {
+            setAgentsDialog((d) => (d?.edit && !d.stale && agentNamed(event.keys, d.edit.id) ? { ...d, stale: true } : d));
+          }
+          return;
+        }
+        if (event.kind === 'events.dropped') setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
         const live = addLiveEvent(liveTurnsRef.current, event);
         if (live.next !== liveTurnsRef.current) {
           liveTurnsRef.current = live.next;
@@ -780,6 +814,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           setListKey((k) => k + 1);
           setReloadKey((k) => k + 1);
           refreshQueueRef.current?.();
+          setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
         }
       }
     );
@@ -966,31 +1001,22 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const loadSaved = useCallback(() => dataSource.listAgents!(), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
   
+  const loadRunners = useMemo(
+    () =>
+      dataSource.readRunners
+        ? () => dataSource.readRunners!()
+        : dataSource.listRunners
+          ? () => dataSource.listRunners!()
+          : undefined,
+    [dataSource]
+  );
+  // The runners, with the machines waiting for approval; read often while
+  // the Machines page lists them.
+  const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
   const firstStep =
     canStart && allSessions
-      ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length)
+      ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length, runners.runners)
       : null;
-  // The Connect step of a subscription agent and the Subscriptions part of
-  // Settings, where control keeps the person's own subscriptions: every
-  // turn uses them.
-  const subscriptionApi = useMemo<SubscriptionApi | undefined>(
-    () =>
-      dataSource.listSubscriptions && dataSource.connectSubscription && dataSource.getConnect &&
-      dataSource.connectInput
-        ? {
-            list: () => dataSource.listSubscriptions!(),
-            connect: (h) => dataSource.connectSubscription!(h),
-            get: (h) => dataSource.getConnect!(h),
-            input: (h, line) => dataSource.connectInput!(h, line),
-            cancel: dataSource.cancelConnect ? (h) => dataSource.cancelConnect!(h) : undefined,
-            setKey: dataSource.setOpenRouterKey ? (k) => dataSource.setOpenRouterKey!(k) : undefined,
-            removeKey: dataSource.removeOpenRouterKey ? () => dataSource.removeOpenRouterKey!() : undefined,
-            setAPIKey: dataSource.setAPIKey ? (n, k) => dataSource.setAPIKey!(n, k) : undefined,
-            removeAPIKey: dataSource.removeAPIKey ? (n) => dataSource.removeAPIKey!(n) : undefined,
-          }
-        : undefined,
-    [dataSource],
-  );
   // The folders the runners own, by reference: a turn built from a snapshot
   // on another machine names its folder by reference, and this gives its
   // name. Read again when the list of sessions grows (a new folder), and
@@ -1019,7 +1045,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page]);
+  }, [dataSource, agentsDialog, agentsKey, page, settingsChanges.agents]);
   // Read with the agents, so the subscriptions (each agent's key-set, from
   // api_keys and env_keys) are read at the same moment; then when a subscription
   // agent's turn ends (the stream calls readSubsRef), for how much of its
@@ -1040,7 +1066,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       readSubsRef.current = undefined;
       clearInterval(timer);
     };
-  }, [dataSource, agentsDialog, agentsKey, page]);
+  }, [dataSource, agentsDialog, agentsKey, page, settingsChanges.agents]);
   // Removes a saved agent from its row, then lists the agents again. A
   // refusal throws the API's words for the row to show.
   // The runners, for the list at the foot of the Agents column.
@@ -1102,19 +1128,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   }, [dataSource]);
 
   // The sign-in dot beside the agent picker near Send.
-  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, subs)} onOpen={openSignIn && (() => openSignIn(a))} />;
-  const loadRunners = useMemo(
-    () =>
-      dataSource.readRunners
-        ? () => dataSource.readRunners!()
-        : dataSource.listRunners
-          ? () => dataSource.listRunners!()
-          : undefined,
-    [dataSource]
-  );
-  // The runners, with the machines waiting for approval; read often while
-  // the Machines page lists them.
-  const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
+  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, subs, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
   const runnerActions = useMemo(() => {
     const d = dataSource;
     if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
@@ -1694,6 +1708,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
         keys={keysApi}
+        changes={settingsChanges}
       />
     );
   }
@@ -1769,6 +1784,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onMachines={openMachines}
         onSettings={settingsApi ? openSettings : undefined}
         subscriptions={subs}
+        machines={runners.runners}
         onOpenSignIn={openSignIn}
       />
 
@@ -1903,11 +1919,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               <NextStepHint
                 step={firstStep}
                 onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
-                onConnect={
-                  canKeepAgents
+                onSignIn={
+                  openSignIn
                     ? (id) => {
                         const agent = savedAgents?.find((x) => x.id === id);
-                        if (agent) setAgentsDialog({ edit: agent });
+                        if (agent) openSignIn(agent);
                       }
                     : undefined
                 }
@@ -2039,9 +2055,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           loadHarnesses={loadHarnesses}
           createAgent={(f) => dataSource.createAgent!(f)}
           updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
-          subscriptions={subscriptionApi}
+          subscriptions={keysApi}
           loadModels={dataSource.getModels ? loadModels : undefined}
           edit={agentsDialog.edit}
+          stale={agentsDialog.stale}
+          machines={runners.runners ?? undefined}
           onClose={() => setAgentsDialog(null)}
         />
       )}

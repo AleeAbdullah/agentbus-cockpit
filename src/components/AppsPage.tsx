@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ColHead, PageFrame } from './PageFrame';
-import { Button } from './Controls';
+import { Button, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Loading, Notice } from './Notice';
 import { AppDef, AppSummary, AppWorkflow } from '../types';
@@ -9,7 +9,7 @@ import { AppDef, AppSummary, AppWorkflow } from '../types';
 // capabilities and the person's own. The left column lists them; picking one
 // shows what it does in the middle and its full definition on the right. The
 // list carries facts only, so each app's definition is loaded on its own from
-// the single app route. "+ App" adds a custom app; an app can be removed.
+// the single app route. "+ New" adds a custom app; an app can be removed.
 
 export interface AppsApi {
   // The apps as facts only (GET /api/v0/tools).
@@ -172,12 +172,9 @@ export const AppsPage: React.FC<AppsPageProps> = ({
     }
   };
 
-  // The left column: a button to add, then one row per app.
+  // The left column: one row per app ("+ New" sits beside the page header).
   const list = (
     <nav className="apps-list" aria-label="Apps">
-      <Button kind="secondary" small className="apps-add" disabled={busy} onClick={openAdd}>
-        + App
-      </Button>
       {apps === null && !listErr ? (
         <Loading />
       ) : listErr ? (
@@ -325,6 +322,7 @@ export const AppsPage: React.FC<AppsPageProps> = ({
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
         list={list}
+        listAction={<NewButton className="apps-add" label="New app" disabled={busy} onClick={openAdd} />}
         main={main}
         side={side}
       />

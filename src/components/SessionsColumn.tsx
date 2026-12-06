@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, FoldButton } from './Controls';
+import { Button, FoldButton, NewButton } from './Controls';
 import { SESSION, Sessions, SESSIONS } from '../words';
 import { liveStatus, LiveTurns } from '../data/liveStatus';
 import { sessionAgents } from '../data/turns';
@@ -7,9 +7,9 @@ import { modeOf, SavedAgent, SessionSummary } from '../types';
 import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
-import { CopyButton, PlusIcon, SessionStatus } from './Icons';
+import { CopyButton, MenuIcon, PencilIcon, SessionStatus } from './Icons';
 import { LiveLine } from './LiveLine';
-import { PencilIcon, TitleEdit } from './TitleEdit';
+import { TitleEdit } from './TitleEdit';
 
 interface SessionsColumnProps {
   sessions: SessionSummary[];
@@ -88,18 +88,13 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         <FoldButton folded={folded} name="sessions" onToggle={() => setFolded((f) => !f)} />
         {onAgents && (
           <Button kind="quiet" className="agents-menu" onClick={onAgents} aria-label="Agents" title="Agents">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
-              <path d="M3 4.5h10M3 8h10M3 11.5h10" />
-            </svg>
+            <MenuIcon />
           </Button>
         )}
         {/* No cost total here, as in the mockup: each card and the panel carry the cost. */}
         <div className="colhead-title">{Sessions}</div>
         {onNewSession && (
-          <Button kind="quiet" className="new-session" onClick={onNewSession} aria-label={`New ${SESSION}`} title={`New ${SESSION}`}>
-            <PlusIcon />
-            New
-          </Button>
+          <NewButton className="new-session" label={`New ${SESSION}`} onClick={onNewSession} />
         )}
       </header>
       <div className="colbody">

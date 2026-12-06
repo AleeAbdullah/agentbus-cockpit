@@ -78,7 +78,7 @@ describe('ContextView', () => {
     // The headline is how full the context is against the window, and where it
     // compacts — the practical number, not the raw tokens.
     expect(text).toContain('25%');
-    expect(text).toMatch(/compacts ~80%/);
+    expect(text).toMatch(/Claude Code compacts at ~80%/);
     // The cache split is shown as one supporting fact: its share, no bar.
     expect(text).toMatch(/Cache/);
     expect(text).toContain('80%');

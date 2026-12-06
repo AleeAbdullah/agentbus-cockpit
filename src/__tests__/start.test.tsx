@@ -576,7 +576,7 @@ describe('New session', () => {
     expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
     // The line names the Agents column's button as it reads on screen.
     expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');
-    expect(r.container.querySelector('#convo .next-step')!.textContent).toContain('Add your first agent, then connect it to start a session.');
+    expect(r.container.querySelector('#convo .next-step')!.textContent).toContain('Add your first agent to start a session.');
     expect(r.container.querySelector('#convo .next-step-go')!.textContent).toBe('Add agent');
     r.unmount();
   });

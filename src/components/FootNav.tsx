@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LayoutGrid, MessageSquare, Monitor, Server, Settings } from 'lucide-react';
+import { AppsNavIcon, CockpitNavIcon, FeedbackNavIcon, MachinesNavIcon, SettingsNavIcon } from './Icons';
 import { follow, PAGE_PATHS, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
@@ -17,11 +17,11 @@ interface FootNavProps {
 }
 
 // Each page's icon, before its name in the foot nav.
-const NAV_ICONS: Partial<Record<Page, typeof Monitor>> = {
-  cockpit: Monitor,
-  apps: LayoutGrid,
-  machines: Server,
-  settings: Settings,
+const NAV_ICONS: Partial<Record<Page, typeof CockpitNavIcon>> = {
+  cockpit: CockpitNavIcon,
+  apps: AppsNavIcon,
+  machines: MachinesNavIcon,
+  settings: SettingsNavIcon,
 };
 
 // FootNav is the one foot nav list, the same rows in the same order on the
@@ -67,7 +67,7 @@ export const FootNav: React.FC<FootNavProps> = ({
         {row('machines', 'Machines', onMachines)}
         {row('settings', 'Settings', onSettings)}
         <button type="button" className="side-link feedback-link" onClick={() => setFeedback(true)}>
-          <MessageSquare className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />
+          <FeedbackNavIcon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />
           <span>Feedback</span>
         </button>
       </nav>

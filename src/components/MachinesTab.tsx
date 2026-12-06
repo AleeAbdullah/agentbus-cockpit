@@ -3,13 +3,14 @@ import { commandEnded } from '../data/commands';
 import { ApiCommand, ApiTurn } from '../data/jobs';
 import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
-import { CloseState, PendingMachine, RunnerHarness, RunnerInfo, WorkspaceRow } from '../types';
+import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
 import { ColHead } from './PageFrame';
 import { RunnersState } from './RunnersList';
-import { Button } from './Controls';
+import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
+import { loginOf } from './SignInDot';
 import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
 import { harnessName, LOADING, STATE } from '../words';
@@ -63,15 +64,6 @@ const REASON: Record<string, string> = {
   no_answer: 'no clear answer',
 };
 const reasonWords = (r?: string) => (r ? (REASON[r] ?? r.replace(/_/g, ' ')) : '');
-
-// loginOf is a CLI's login on its machine as one word: yes, no or unknown,
-// from login, or from signed_in on a service before 0.6.11.
-function loginOf(h: RunnerHarness): string {
-  if (h.login) return h.login;
-  if (h.signed_in === true) return 'yes';
-  if (h.signed_in === false) return 'no';
-  return 'unknown';
-}
 
 // useMachines is the Machines page's parts: list is the machines (waiting
 // machines, then the machines with their turns at once), detail the picked
@@ -197,23 +189,25 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [text, setText] = useState(cap === undefined ? '' : String(cap));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  // A newer read moves the number while nothing is typed.
+  // A newer read moves the number while nothing is typed; an unsaved edit is
+  // kept and notes that the stored value changed.
   const [base, setBase] = useState(cap);
+  const [storedChanged, setStoredChanged] = useState(false);
   useEffect(() => {
     if (cap !== base) {
+      const clean = text.trim() === String(base ?? '');
       setBase(cap);
-      setText(cap === undefined ? '' : String(cap));
+      if (clean) {
+        setText(cap === undefined ? '' : String(cap));
+        setStoredChanged(false);
+      } else {
+        setStoredChanged(true);
+      }
     }
-  }, [cap, base]);
+  }, [cap, base, text]);
   if (cap === undefined) return <span className="dim">—</span>;
-  const dflt = r.capacity_set === false ? <span className="dim"> (default)</span> : null;
   if (!set) {
-    return (
-      <span className="t">
-        {cap}
-        {dflt}
-      </span>
-    );
+    return <span className="t">{cap}</span>;
   }
   const n = Number(text.trim());
   const bad = !/^\d+$/.test(text.trim()) || n < 1 || n > 64;
@@ -224,6 +218,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     set(r.id, v).then(
       () => {
         setBusy(false);
+        setStoredChanged(false);
         onSet?.();
       },
       (e: unknown) => {
@@ -232,6 +227,11 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
       }
     );
   };
+  const reset = () => {
+    setText(String(cap));
+    setErr(null);
+    setStoredChanged(false);
+  };
   return (
     <span className="rn-atonce">
       <input
@@ -239,26 +239,38 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         inputMode="numeric"
         className="pg-num"
         aria-label={`Turns at once on ${r.name}`}
+        placeholder={String(cap)}
         value={text}
         disabled={busy}
         onChange={(e) => {
           setText(e.target.value);
           setErr(null);
+          if (e.target.value.trim() === String(cap)) setStoredChanged(false);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && changed && !bad) send(n);
         }}
       />
-      {!changed && dflt}
-      {changed && (
-        <Button kind="secondary" small className="rn-atonce-save" disabled={busy || bad} onClick={() => send(n)}>
-          {busy ? 'Saving…' : 'Save'}
-        </Button>
-      )}
+      <SaveReset
+        dirty={changed}
+        saving={busy}
+        canSave={!bad}
+        onSave={() => send(n)}
+        onReset={reset}
+        small
+        hideCleanSave
+        saveClassName="rn-atonce-save"
+        resetClassName="rn-atonce-reset"
+      />
       {!changed && r.capacity_set && (
         <Button kind="link" className="rn-atonce-default" disabled={busy} onClick={() => send(null)} title="Half its CPUs, 2 to 8">
           Default
         </Button>
+      )}
+      {changed && storedChanged && !err && (
+        <Notice kind="warn" inline>
+          Stored value changed ({cap}).
+        </Notice>
       )}
       {changed && bad && (
         <Notice kind="error" inline>

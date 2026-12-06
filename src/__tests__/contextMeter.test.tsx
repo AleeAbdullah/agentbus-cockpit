@@ -24,9 +24,12 @@ describe('ContextMeter', () => {
     const text = r.container.textContent ?? '';
     expect(text).toContain('50%');
     expect(text).toMatch(/200\.0k token window/); // formatCount of the window
-    expect(text).toMatch(/compacts ~80%/);
-    // A stated default is marked as a default, not shown as the vendor's own.
-    expect(text).toMatch(/\(default\)/);
+    // The mark is the CLI's own compaction point, named by the CLI, and a
+    // stated default says it is the CLI's default setting, without a marker.
+    expect(text).toMatch(/Claude Code compacts at ~80%, its default setting/);
+    expect(text).not.toMatch(/\(default\)/);
+    // It is not AgentBus's history budget, and the mark says so.
+    expect(r.container.querySelector('.ctx-meter .mk')!.getAttribute('title')).toContain("Not AgentBus's history budget");
     // The meter is below the window: no over state, and the mark is drawn.
     const meter = r.container.querySelector('.ctx-meter');
     expect(meter).not.toBeNull();

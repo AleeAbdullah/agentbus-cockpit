@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SubscriptionList } from '../types';
 import { CardHead, SubscriptionApi } from './ConnectStep';
-import { Button } from './Controls';
+import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
 import { harnessName } from '../words';
@@ -200,9 +200,15 @@ const KeyRow: React.FC<KeyRowProps> = ({ api, name, label, placeholder, note, st
             spellCheck={false}
             disabled={busy}
           />
-          <Button kind="primary" small className={`key-save ${cls}-save`} onClick={save} disabled={busy || !key.trim()}>
-            {busy ? 'Saving…' : 'Save'}
-          </Button>
+          <SaveReset
+            dirty={!!key.trim()}
+            saving={busy}
+            onSave={save}
+            onReset={() => setKey('')}
+            small
+            saveClassName={`key-save ${cls}-save`}
+            resetClassName={`key-reset ${cls}-reset`}
+          />
         </div>
       )}
       {error && (
