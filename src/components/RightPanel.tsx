@@ -33,6 +33,9 @@ import { SessionContext, TurnChangesPage, TurnContext, TurnDiff } from '../types
 interface RightPanelProps {
   turn: Turn | null;
   totalTurns: number;
+  // The session has older turns than it holds; onLoadOlder reads a page more.
+  older?: boolean;
+  onLoadOlder?: () => Promise<void>;
   // The last click on an event; a new nonce is a new selection, even of the same id.
   selection?: EventSelection | null;
   onSelectEvent?: (eventId: string | null) => void;
@@ -118,6 +121,9 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         costComplete={props.sessionCostComplete}
         agentName={props.agentName ?? session.agent}
         onSelectTurn={(t) => props.onSelectTurn?.(t)}
+        totalTurns={props.totalTurns}
+        older={props.older}
+        onLoadOlder={props.onLoadOlder}
         onClose={props.onClose}
       />
     );

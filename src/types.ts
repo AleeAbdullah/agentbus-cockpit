@@ -207,6 +207,9 @@ export interface TurnList {
   store?: string;
   seq?: number;
   turns: Turn[];
+  // True when the session has older turns than these, not read yet:
+  // getOlderTurns reads the next page of them.
+  older?: boolean;
 }
 
 // How a session's turns run, its workspace's mode. direct: in the person's
@@ -906,8 +909,13 @@ export interface DataSource {
   // The sessions with the cursor they were taken at. A source without it is
   // read through getSessions, and its lists always replace the shown one.
   getSessionList?(): Promise<SessionList>;
-  // Every turn of one session, oldest first, without their events.
+  // One session's turns, oldest first, without their events. A source that
+  // pages gives the newest page and every older page read so far, and says
+  // whether older turns are left (older); one that does not gives them all.
   getTurns(sessionId: string): Promise<TurnList>;
+  // Reads the next older page of a session's turns, and gives the turns read
+  // so far with it, as getTurns does. Only a source that pages has it.
+  getOlderTurns?(sessionId: string): Promise<TurnList>;
   // One turn's events, paired. null when the turn has no events.
   getTurn(sessionId: string, turnId: string): Promise<TurnDetail | null>;
   // The whole prompt and reply of one turn, read from the single turn (GET

@@ -90,7 +90,7 @@ describe('LiveDataSource', () => {
       })
     );
     const list = await new LiveDataSource({ baseUrl: BASE }).getTurns('abc');
-    expect(urls).toEqual(['/api/v0/turns?session=abc', '/api/v0/turns?session=abc&before=20']);
+    expect(urls).toEqual(['/api/v0/turns?session=abc&limit=50', '/api/v0/turns?session=abc&limit=50&before=20']);
     // The cursor is the first page's.
     expect(list.store).toBe('st_1');
     expect(list.seq).toBe(40);
@@ -105,6 +105,119 @@ describe('LiveDataSource', () => {
     expect(t3.durationMs).toBeUndefined();
     expect(t3.usage).toBeNull();
     expect(t3.detail).toBeUndefined();
+  });
+
+  it('getTurns reads the newest page of a numbered list only; getOlderTurns reads one page more each time', async () => {
+    // Five turns, two a page. turns[] is newest first, as the service pages.
+    let turns = [5, 4, 3, 2, 1].map((n) => apiTurn(`T${n}`, n * 10, { number: n }));
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        urls.push(url.search);
+        const before = Number(url.searchParams.get('before') ?? Infinity);
+        const older = turns.filter((t) => t.started_seq < before);
+        const page = older.slice(0, 2);
+        return json({ store: 'st_1', seq: 90, turns: page, next_before: older.length > 2 ? page[1].started_seq : null });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    let list = await src.getTurns('abc');
+    expect(urls).toEqual(['?session=abc&limit=50']);
+    expect(list.turns.map((t) => [t.id, t.turnNumber])).toEqual([['T4', 4], ['T5', 5]]);
+    expect(list.older).toBe(true);
+
+    list = await src.getOlderTurns('abc');
+    expect(urls[1]).toBe('?session=abc&limit=50&before=40');
+    expect(list.turns.map((t) => t.id)).toEqual(['T2', 'T3', 'T4', 'T5']);
+    expect(list.older).toBe(true);
+    expect(list.seq).toBe(90);
+
+    // A new turn: a read again asks for the newest page only and keeps the
+    // older rows read before.
+    turns = [apiTurn('T6', 60, { number: 6 }), ...turns];
+    urls.length = 0;
+    list = await src.getTurns('abc');
+    expect(urls).toEqual(['?session=abc&limit=50']);
+    expect(list.turns.map((t) => t.id)).toEqual(['T2', 'T3', 'T4', 'T5', 'T6']);
+    expect(list.older).toBe(true);
+
+    list = await src.getOlderTurns('abc');
+    expect(urls[1]).toBe('?session=abc&limit=50&before=20');
+    expect(list.turns.map((t) => t.id)).toEqual(['T1', 'T2', 'T3', 'T4', 'T5', 'T6']);
+    expect(list.older).toBe(false);
+    // Nothing older is left: no read.
+    urls.length = 0;
+    list = await src.getOlderTurns('abc');
+    expect(urls).toEqual([]);
+    expect(list.turns).toHaveLength(6);
+  });
+
+  it('getTurns starts over from the newest page when it no longer reaches the rows held', async () => {
+    let turns = [3, 2, 1].map((n) => apiTurn(`T${n}`, n * 10, { number: n }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        const before = Number(url.searchParams.get('before') ?? Infinity);
+        const older = turns.filter((t) => t.started_seq < before);
+        const page = older.slice(0, 2);
+        return json({ store: 'st_1', seq: 90, turns: page, next_before: older.length > 2 ? page[1].started_seq : null });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    await src.getTurns('abc');
+    expect((await src.getOlderTurns('abc')).turns.map((t) => t.id)).toEqual(['T1', 'T2', 'T3']);
+    // More than a page of turns started since: the newest page does not reach
+    // what is held, so it is shown alone, with older turns left to read.
+    turns = [5, 4].map((n) => apiTurn(`T${n}`, n * 10, { number: n })).concat(turns);
+    const list = await src.getTurns('abc');
+    expect(list.turns.map((t) => t.id)).toEqual(['T4', 'T5']);
+    expect(list.older).toBe(true);
+  });
+
+  it('getTurns reads past a newest page of queued turns only, to the running turn', async () => {
+    const turns = [
+      apiTurn('Q3', 0, { state: 'queued', started_seq: undefined, number: 3 }),
+      apiTurn('T2', 20, { state: 'running', number: 2 }),
+      apiTurn('T1', 10, { number: 1 }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const before = new URL(input).searchParams.get('before');
+        if (!before) return json({ store: 'st_1', seq: 90, turns: [turns[0]], next_before: 30 });
+        if (before === '30') return json({ store: 'st_1', seq: 90, turns: [turns[1]], next_before: 20 });
+        return json({ store: 'st_1', seq: 90, turns: [turns[2]], next_before: null });
+      })
+    );
+    const list = await new LiveDataSource({ baseUrl: BASE }).getTurns('abc');
+    expect(list.turns.map((t) => [t.id, t.state])).toEqual([['T2', 'running']]);
+    expect(list.older).toBe(true);
+  });
+
+  it('getTurns keeps the newer list when an older read of the same store answers after it', async () => {
+    const pages: Record<number, unknown[]> = {
+      90: [apiTurn('T2', 20, { number: 2 }), apiTurn('T1', 10, { number: 1 })],
+      95: [apiTurn('T3', 30, { number: 3 }), apiTurn('T2', 20, { number: 2 })],
+    };
+    let answer = 95;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const before = new URL(input).searchParams.get('before');
+        if (before) return json({ store: 'st_1', seq: answer, turns: [], next_before: null });
+        return json({ store: 'st_1', seq: answer, turns: pages[answer], next_before: 10 });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    expect((await src.getTurns('abc')).turns.map((t) => t.id)).toEqual(['T2', 'T3']);
+    // A read sent earlier answers late, at seq 90: the list read at 95 stands.
+    answer = 90;
+    const late = await src.getTurns('abc');
+    expect(late.seq).toBe(95);
+    expect(late.turns.map((t) => t.id)).toEqual(['T2', 'T3']);
   });
 
   it('getTurns reads the list again when a page comes from another store, and fails on a second change', async () => {

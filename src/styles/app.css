@@ -505,6 +505,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* Each turn opens with its own header, and a rule separates one turn from the next. */
 .tb { margin: 0 -0.625rem; padding: 0.625rem 0.5rem 0.5rem 0.75rem; }
 .tsep { height: 1px; background: var(--line); margin: 1rem 0; }
+/* Above the turns held while the session's first turns are not read: how many, and a link that reads more. */
+.c-older { padding: 0 0 0.625rem; font-size: var(--fs-s); color: var(--ink3); }
 .tb-h { display: flex; align-items: baseline; gap: 0.3125rem; margin-bottom: 0.625rem; }
 .tb-h b { font-size: var(--fs-m); font-weight: 650; color: var(--ink); }
 .tb-h span { font-size: var(--fs-s); color: var(--ink3); }

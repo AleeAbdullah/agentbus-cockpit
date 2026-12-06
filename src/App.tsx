@@ -29,6 +29,7 @@ import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
+import { keepRows, turnTotal } from './data/turnRows';
 import { askedWork } from './data/askedWork';
 import { refreshNow } from './utils/useNow';
 import { versionLabel } from './utils/format';
@@ -189,6 +190,8 @@ interface Shown {
   // turn (getTurnText); the turn list carries no text. Keyed by turn id, it
   // survives a turn-list refresh so a turn's text is read once.
   texts: Record<string, TurnText>;
+  // The session has older turns than the ones held, not read yet.
+  older: boolean;
 }
 
 // Add streamed events to the loaded turns they belong to.
@@ -544,18 +547,35 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     [loadTexts]
   );
 
-  const turnReads = useRef<Map<string, boolean>>(new Map());
-  const refreshTurns = useRef<(sessionId: string) => void>(() => {});
-  refreshTurns.current = (sessionId: string) => {
+  // One read of the shown session's turns at a time: the newest page again
+  // (a refresh), or the next older page (the person scrolled up). Asks that
+  // come while one runs wait for it, so neither read overwrites the other's
+  // rows with an older copy of the list. An older-page ask runs first, then a
+  // refresh. The promises of older-page asks settle when their read does.
+  const turnReads = useRef<Map<string, { again: boolean; older: (() => void)[] | null }>>(new Map());
+  const readTurns = useRef<(sessionId: string, older?: () => void) => void>(() => {});
+  readTurns.current = (sessionId: string, older?: () => void) => {
     const reads = turnReads.current;
-    if (reads.has(sessionId)) {
-      reads.set(sessionId, true);
+    const cur = reads.get(sessionId);
+    if (cur) {
+      if (older) (cur.older ??= []).push(older);
+      else cur.again = true;
       return;
     }
-    reads.set(sessionId, false);
-    dataSource
-      .getTurns(sessionId)
+    reads.set(sessionId, { again: false, older: null });
+    const read = older && dataSource.getOlderTurns ? dataSource.getOlderTurns(sessionId) : dataSource.getTurns(sessionId);
+    read
       .then(async (list) => {
+        if (older) {
+          // An older page: the list's cursor is the newest page's, as it was
+          // read before; the rows shown gain the older ones.
+          setShown((s) =>
+            s && s.session.id === sessionId && (s.cursor.store === undefined || s.cursor.store === list.store)
+              ? { ...s, session: { ...s.session, turnsList: keepRows(s.session.turnsList, list.turns) }, older: !!list.older }
+              : s
+          );
+          return;
+        }
         const texts = await loadTexts(sessionId, list.turns);
         // A turn settling (running -> finished/failed/stopped) is discovered
         // through several paths -- a streamed event, the end poll, or an
@@ -580,20 +600,35 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           s && s.session.id === sessionId && isNewerList(s.cursor, list)
             ? {
                 ...s,
-                session: { ...s.session, turnsList: list.turns },
+                session: { ...s.session, turnsList: keepRows(s.session.turnsList, list.turns) },
                 cursor: { store: list.store, seq: list.seq },
-                texts: { ...s.texts, ...texts },
+                texts: Object.keys(texts).length > 0 ? { ...s.texts, ...texts } : s.texts,
+                older: !!list.older,
               }
             : s
         );
       })
-      .catch((err) => console.warn('Reading the turns again failed:', err))
+      .catch((err) => console.warn(older ? 'Reading older turns failed:' : 'Reading the turns again failed:', err))
       .finally(() => {
-        const again = reads.get(sessionId);
+        older?.();
+        const st = reads.get(sessionId);
         reads.delete(sessionId);
-        if (again) refreshTurns.current(sessionId);
+        const waiting = st?.older ?? [];
+        if (waiting.length > 0) {
+          // One older read answers every ask that waited for it.
+          readTurns.current(sessionId, () => waiting.forEach((w) => w()));
+          if (st?.again) readTurns.current(sessionId);
+        } else if (st?.again) readTurns.current(sessionId);
       });
   };
+  const refreshTurns = useRef<(sessionId: string) => void>(() => {});
+  refreshTurns.current = (sessionId: string) => readTurns.current(sessionId);
+  // The person scrolled to the top of the turns held: read the next older
+  // page. Settles when that read is done, whatever it found.
+  const loadOlderTurns = useCallback(
+    (sessionId: string) => new Promise<void>((done) => readTurns.current(sessionId, done)),
+    []
+  );
 
   // A turn reads running until its job has ended, a moment after its last
   // event (run.ended). No event says the job ended, so the stream never
@@ -1485,7 +1520,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       streamedRef.current = null;
       const cursor = { store: list.store, seq: list.seq };
       const row = allSessionsRef.current?.find((s) => s.id === sessionId) ?? emptyRow(sessionId);
-      setShown({ session: { ...row, turnsList: list.turns }, cursor, details: mergeIntoDetails(details, streamed), texts });
+      // A reload of the same session keeps the turn objects that did not
+      // change, so it renders only the turns that did.
+      const held = sameSession && shownRef.current?.session.id === sessionId ? shownRef.current.session.turnsList : [];
+      setShown({
+        session: { ...row, turnsList: keepRows(held, list.turns) },
+        cursor,
+        details: mergeIntoDetails(details, streamed),
+        texts,
+        older: !!list.older,
+      });
       loadedSessionRef.current = sessionId;
       // Navigation belongs to the session on screen. A click made in the old
       // session while this one loaded acted on the old one; this session
@@ -1505,32 +1549,48 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, selectedSessionId, reloadKey]);
 
-  // The turns on screen, each with its events when they are loaded.
-  const turns = useMemo(
-    () =>
-      shown
-        ? shown.session.turnsList.map((t) => {
-            // The turn's text comes from the single turn (texts); when a turn's
-            // detail is loaded its own text is the fallback, so a failed text
-            // fetch does not leave the prompt empty.
-            const text = shown.texts[t.id];
-            const detail = shown.details[t.id];
-            const row = {
-              ...t,
-              prompt: text?.prompt ?? detail?.prompt ?? t.prompt,
-              reply: text?.reply ?? detail?.agentResponse ?? t.reply,
-              // Every answer: from the single turn when it has them (no need to
-              // open the turn), else from the loaded events.
-              answers: text?.replies ?? detail?.answers ?? t.answers,
-              // A "!" line's output: text too, so from the single turn.
-              output: text?.output ?? t.output,
-            };
-            return detail ? { ...row, detail } : row;
-          })
-        : [],
-    [shown]
-  );
+  // The turns on screen, each with its text and its events when they are
+  // loaded. A turn whose row, text and events are the objects it was built
+  // from last time is the same object as last time: a stream event changes
+  // one turn's events, so only that turn renders again, however long the
+  // session is.
+  const builtTurns = useRef(new Map<string, { row: Turn; text?: TurnText; detail?: TurnDetail; turn: Turn }>());
+  const turns = useMemo(() => {
+    if (!shown) return [];
+    const was = builtTurns.current;
+    const now = new Map<string, { row: Turn; text?: TurnText; detail?: TurnDetail; turn: Turn }>();
+    const out = shown.session.turnsList.map((t) => {
+      const text = shown.texts[t.id];
+      const detail = shown.details[t.id];
+      const hit = was.get(t.id);
+      if (hit && hit.row === t && hit.text === text && hit.detail === detail) {
+        now.set(t.id, hit);
+        return hit.turn;
+      }
+      // The turn's text comes from the single turn (texts); when a turn's
+      // detail is loaded its own text is the fallback, so a failed text
+      // fetch does not leave the prompt empty.
+      const row = {
+        ...t,
+        prompt: text?.prompt ?? detail?.prompt ?? t.prompt,
+        reply: text?.reply ?? detail?.agentResponse ?? t.reply,
+        // Every answer: from the single turn when it has them (no need to
+        // open the turn), else from the loaded events.
+        answers: text?.replies ?? detail?.answers ?? t.answers,
+        // A "!" line's output: text too, so from the single turn.
+        output: text?.output ?? t.output,
+      };
+      const turn = detail ? { ...row, detail } : row;
+      now.set(t.id, { row: t, text, detail, turn });
+      return turn;
+    });
+    builtTurns.current = now;
+    return out;
+  }, [shown]);
   const selectedTurn = turns.find((t) => t.id === selectedTurnId) ?? null;
+  // Reads the next older page of the session on screen; one function per
+  // session, so the conversation's turns do not render again for it.
+  const loadOlderShown = useCallback(() => (shownId ? loadOlderTurns(shownId) : Promise.resolve()), [shownId, loadOlderTurns]);
 
 
   // A stop is over once the shown turn list says its turn is not running.
@@ -1873,6 +1933,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}
           queuedTurns={queuedRows}
           onNearTurns={dataSource.getTurnText ? (ids: string[]) => loadNear(sessionView.id, ids) : undefined}
+          older={!!shown?.older}
+          onLoadOlder={dataSource.getOlderTurns ? loadOlderShown : undefined}
           onPending={onPending}
           onStop={stopTurn}
           onCancelQueued={cancelQueued}
@@ -1995,7 +2057,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       ) : (
       <RightPanel
         turn={selectedTurn}
-        totalTurns={turns.length}
+        totalTurns={turnTotal(turns)}
+        older={!!shown?.older}
+        onLoadOlder={dataSource.getOlderTurns ? loadOlderShown : undefined}
         selection={selection}
         onSelectEvent={selectEvent}
         level={shownLevel}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { modeOf, SessionDetail, Turn } from '../types';
 import { formatDuration, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
@@ -6,6 +6,8 @@ import { CopyButton, MODE_TIP, ShieldIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { Session } from '../words';
+import { Button } from './Controls';
+import { earlierTurns } from '../data/turnRows';
 
 interface SessionPanelProps {
   session: SessionDetail;
@@ -14,6 +16,11 @@ interface SessionPanelProps {
   costComplete?: boolean;
   agentName: string;
   onSelectTurn: (turn: Turn) => void;
+  // How many turns the session has. It may hold only its newest ones: older
+  // says more are left, and onLoadOlder reads a page more.
+  totalTurns?: number;
+  older?: boolean;
+  onLoadOlder?: () => Promise<void>;
   onClose?: () => void;
 }
 
@@ -24,16 +31,27 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
   costComplete,
   agentName,
   onSelectTurn,
+  totalTurns,
+  older,
+  onLoadOlder,
   onClose,
 }) => {
   const turns = session.turnsList;
+  const total = totalTurns ?? turns.length;
+  const [loading, setLoading] = useState(false);
+  const loadOlder = () => {
+    if (!onLoadOlder || loading) return;
+    setLoading(true);
+    onLoadOlder().finally(() => setLoading(false));
+  };
+
   const folder = folderLabel(session.folder, sessionFolderRef(session), useFolders());
   return (
     <section id="right">
       <PanelHead up={[]} onClose={onClose}>
         {Session}
         <span className="ch-sub">
-          {turns.length} {turns.length === 1 ? 'turn' : 'turns'}
+          {total} {total === 1 ? 'turn' : 'turns'}
         </span>
       </PanelHead>
 
@@ -45,7 +63,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
           </div>
           <div>
             <span>Turns</span>
-            <b>{turns.length}</b>
+            <b>{total}</b>
           </div>
           <div>
             <span>Tokens</span>
@@ -89,6 +107,23 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
             </tr>
           </thead>
           <tbody>
+            {older && (
+              // The session's first turns are not read yet: a row says how
+              // many, and reads the next page of them.
+              <tr className="older">
+                <td colSpan={5}>
+                  {loading ? (
+                    <span className="dim">Loading earlier turns…</span>
+                  ) : onLoadOlder ? (
+                    <Button kind="link" className="older-load" onClick={loadOlder}>
+                      {earlierTurns(turns[0]?.turnNumber)}
+                    </Button>
+                  ) : (
+                    <span className="dim">{earlierTurns(turns[0]?.turnNumber)}</span>
+                  )}
+                </td>
+              </tr>
+            )}
             {turns.map((t) => (
               <tr key={t.id} className="ev" onClick={() => onSelectTurn(t)}>
                 <td>{t.turnNumber}</td>

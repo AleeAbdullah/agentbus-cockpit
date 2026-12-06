@@ -24,6 +24,7 @@ import { commandsAfter } from '../data/shell';
 import { BackButton } from './BackButton';
 import { TOO_BIG } from './Changes';
 import { endTop, followsEnd, replyStartTop } from '../utils/autoscroll';
+import { earlierTurns, turnTotal } from '../data/turnRows';
 
 interface ConvoColumnProps {
   session: SessionDetail;
@@ -82,6 +83,11 @@ interface ConvoColumnProps {
   // Told which turns are on screen or near it, as the chat scrolls, so their
   // text is read only then.
   onNearTurns?: (turns: string[]) => void;
+  // The session has older turns than turnsList holds. onLoadOlder reads the
+  // next older page; the chat asks for it as the person scrolls near the
+  // top, and it settles when the read is done.
+  older?: boolean;
+  onLoadOlder?: () => Promise<void>;
   // The commands this session's turns handed to AgentBus (run_command): each
   // shows under the turn that asked, or at the foot when that turn is not on
   // screen. onStopCommand: absent, no Stop.
@@ -322,6 +328,10 @@ export function shortTitle(t: string): string {
 
 // How far off screen a turn's text is read ahead of it, in px.
 const NEAR_PX = 800;
+// How near the top of the turns held the view must come for the next older
+// page to be read, in px: about a screen ahead, so it is there before the
+// person reaches it.
+const OLDER_PX = 1200;
 
 // Stop on a Waiting on row: asks once, says Stopping… until the row goes, and
 // shows a refusal in the API's words. The work ended first: the row goes on
@@ -413,8 +423,8 @@ function earlierAnswers(turn: Turn, detail: TurnDetail | undefined): Answer[] {
 // turn again only when something about that turn changed.
 interface TurnBlockProps {
   turn: Turn;
-  // Its place in the list: every turn but the first has a separator above.
-  index: number;
+  // The first turn shown: every other turn has a separator above.
+  first: boolean;
   // The selection mark's classes, or ''.
   mark: string;
   agents?: SavedAgent[];
@@ -441,7 +451,7 @@ interface TurnBlockProps {
 // follows a turn (commands, refused messages) is the column's.
 const TurnBlock = React.memo(function TurnBlock({
   turn,
-  index,
+  first,
   mark,
   agents,
   files,
@@ -498,7 +508,7 @@ const TurnBlock = React.memo(function TurnBlock({
   if (turn.agent === SHELL_HARNESS) {
     return (
       <>
-        {index > 0 && <div className="tsep" />}
+        {!first && <div className="tsep" />}
         <div
           className="cmd-turn"
           data-turn={turn.id}
@@ -512,7 +522,7 @@ const TurnBlock = React.memo(function TurnBlock({
 
   return (
     <>
-      {index > 0 && <div className="tsep" />}
+      {!first && <div className="tsep" />}
       <div
         className={`tb pick ${mark}`}
         ref={(el) => register(turn.id, el)}
@@ -653,6 +663,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onStop,
   onCancelQueued,
   onNearTurns,
+  older,
+  onLoadOlder,
   agentCommands,
   focusOnOpen,
   waitedCommands,
@@ -804,10 +816,63 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     el.scrollTop = replyStartTop(replyTop, el);
   };
 
+  // The session's older turns, read a page at a time as the person scrolls up.
+  // While a page is read, the first turn held is the anchor: where it sits in
+  // the view is noted (again on every scroll meanwhile), and once the older
+  // turns go in above it the view is moved by as much as they pushed it down,
+  // so what the person reads stays still. A browser that anchors the scroll
+  // itself has already done so, and the move is then nothing.
+  const turnsHeld = session.turnsList;
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  const topInView = (id: string): number | null => {
+    const el = msgsRef.current;
+    const turnEl = turnEls.current.get(id);
+    return el && turnEl ? turnEl.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  };
+  const noteAnchor = () => {
+    const id = turnsHeld[0]?.id;
+    const top = id ? topInView(id) : null;
+    anchorRef.current = id && top !== null ? { id, top } : null;
+  };
+  const loadOlder = () => {
+    if (!older || !onLoadOlder || loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    noteAnchor();
+    onLoadOlder().finally(() => {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    });
+  };
+  const firstHeld = turnsHeld[0]?.id;
+  useLayoutEffect(() => {
+    const a = anchorRef.current;
+    const el = msgsRef.current;
+    if (!a || !el || a.id === firstHeld) return;
+    anchorRef.current = null;
+    const top = topInView(a.id);
+    if (top !== null && top !== a.top) el.scrollTop += top - a.top;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstHeld]);
+  // Turns too short to scroll give the person nothing to scroll up with:
+  // read the next page at once. (A view with no height, as in a test, never
+  // reads one by itself.)
+  useEffect(() => {
+    const el = msgsRef.current;
+    if (!el || !older || el.clientHeight === 0) return;
+    if (el.scrollHeight <= el.clientHeight) loadOlder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [older, firstHeld]);
+
   // The person scrolled: follow the end again only once they are back at it.
   const onMsgsScroll = () => {
     const el = msgsRef.current;
     if (!el) return;
+    // Near the top of the turns held: read the next older page.
+    if (loadingOlderRef.current) noteAnchor();
+    else if (older && el.clientHeight > 0 && el.scrollTop < OLDER_PX) loadOlder();
     followRef.current = followsEnd(el);
     setAwayFromEnd(!followRef.current);
     // The conversation never scrolls sideways: wide things scroll in their own
@@ -894,6 +959,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // its place and takes the record's place in line. Cancel and Edit state of
   // a row that is only the record's is kept here, by turn.
   const [recordUi, setRecordUi] = useState<Record<string, { cancelling?: 'cancel' | 'edit'; cancelError?: string; gone?: boolean }>>({});
+  // How many turns the session has: the newest one's number. turnsList may
+  // hold only the newest pages, so its length is not the count. A message
+  // keeps the count it was sent at (turnsAtSend).
+  const turnCount = turnTotal(session.turnsList);
   const recordRows: Pending[] = [];
   const ownTurn = new Set(pending.flatMap((p) => (p.turn ? [p.turn] : [])));
   const ownKey = new Set(pending.map((p) => p.key));
@@ -903,7 +972,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       key: `turn:${q.id}`,
       prompt: q.prompt ?? '',
       promptLoading: q.prompt === undefined,
-      turnsAtSend: session.turnsList.length,
+      turnsAtSend: turnCount,
       state: 'queued',
       ahead: q.ahead,
       turn: q.id,
@@ -953,7 +1022,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // A pending copy goes once its turn is listed: the turn that carries its
   // key, or, from a source that keeps no keys, any turn newer than the send.
   // A failed one stays, with Retry and Edit, until the person acts on it.
-  const turnCount = session.turnsList.length;
   const keys = session.turnsList.map((t) => t.key).filter(Boolean).join('\n');
   const turnIds = session.turnsList.map((t) => t.id).join('\n');
   useEffect(() => {
@@ -982,7 +1050,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       shownPending.some((p) => p.state === 'queued' && !p.ahead)
   );
 
-  const lastTurn = session.turnsList[turnCount - 1];
+  const lastTurn = session.turnsList[session.turnsList.length - 1];
   const lastState = lastTurn?.state;
   // The reply is in but the service has not stored run.ended yet (it
   // holds the turn open for its last writes). Send waits for that close. With
@@ -1294,7 +1362,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     </div>
   );
   // A refused message stays where it was sent: after the turns there were
-  // then, so it never sits below a later turn. Other messages are last.
+  // then (n, the newest turn's number at the send), so it never sits below a
+  // later turn. Other messages are last.
   const refusedAfter = (n: number) => shownPending.filter((p) => p.state === 'failed' && p.turnsAtSend === n && n < turnCount);
 
   // Each "!" command goes after the turn that started before it.
@@ -1429,8 +1498,25 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       </header>
       <div id="c-msgs" ref={msgsRef} onScroll={onMsgsScroll}>
         <div className="c-in" ref={contentRef}>
-          {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
-          {refusedAfter(0).map(pendingRow)}
+          {older ? (
+            // The session's first turns are not read yet: one line says how
+            // many, and reads the next page of them. Scrolling near it does too.
+            <div className="c-older" data-older={turnsHeld[0]?.turnNumber}>
+              {loadingOlder ? (
+                <span className="dim">Loading earlier turns…</span>
+              ) : (
+                <Button kind="link" className="c-older-load" onClick={loadOlder}>
+                  {earlierTurns(turnsHeld[0]?.turnNumber)}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* What came before the first turn, once the first turn is held. */}
+              {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+              {refusedAfter(0).map(pendingRow)}
+            </>
+          )}
           {session.turnsList.map((turn, ti) => {
             // A turn stopped before it started (a Cancel or an Edit of a
             // queued message) shows nothing; what follows it still shows.
@@ -1444,7 +1530,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                   ))}
-                  {refusedAfter(ti + 1).map(pendingRow)}
+                  {refusedAfter(turn.turnNumber).map(pendingRow)}
                 </React.Fragment>
               );
             }
@@ -1458,7 +1544,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               <React.Fragment key={turn.id}>
                 <TurnBlock
                   turn={turn}
-                  index={ti}
+                  first={ti === 0 && !older}
                   mark={mark}
                   agents={agents}
                   files={files}
@@ -1480,12 +1566,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   (agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                   ))}
-                {refusedAfter(ti + 1).map(pendingRow)}
+                {refusedAfter(turn.turnNumber).map(pendingRow)}
               </React.Fragment>
             );
           })}
           {(agentCommands ?? [])
-            .filter((c) => !session.turnsList.some((t) => t.id === c.turn))
+            // A command whose turn is not shown goes at the foot. While older
+            // turns are not read, an ended one most likely belongs to one of
+            // them, so only a command still at work is shown there.
+            .filter((c) => !session.turnsList.some((t) => t.id === c.turn) && !(older && commandEnded(c)))
             .map((c) => (
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
