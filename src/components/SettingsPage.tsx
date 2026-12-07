@@ -533,10 +533,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     save(
       g.id,
       async () => {
-        // One settings version covers the policy and the instructions, so
-        // the instructions go with the version the policy's save answered.
-        const saved = policy ? await api.patchPolicy(nestPolicy(change), loaded.policy.etag) : null;
-        if (ins) await api.putInstructions(instructions, saved ? saved.etag : loaded.instructions.etag);
+        // Each part has its own ETag, so each goes with the one it was read with.
+        if (policy) await api.patchPolicy(nestPolicy(change), loaded.policy.etag);
+        if (ins) await api.putInstructions(instructions, loaded.instructions.etag);
       },
       { policy, instructions: ins },
     );

@@ -53,36 +53,46 @@ function button(c: HTMLElement, text: string): HTMLButtonElement | undefined {
 const cockpitLink = (c: HTMLElement): HTMLElement | undefined =>
   [...c.querySelectorAll('.side-link')].find((el) => el.textContent?.trim() === 'Cockpit') as HTMLElement | undefined;
 
-// A settings API in memory, with versions as ETags, that refuses a stale one
-// with 412 as the service does. A PATCH writes only the keys it is sent.
+// A settings API in memory that refuses a stale ETag with 412, as the service
+// does. As there, each part has its own ETag, a hash of its content: the
+// policy's and the instructions' never stand in for each other. A PATCH writes
+// only the keys it is sent.
 function fakeApi(info: Partial<SettingsInfo> = {}) {
   const state = {
     info: { version: 3, ...info } as SettingsInfo,
     policy: policy(),
     instructions: 'Be brief.',
   };
-  const etag = () => `"${state.info.version}"`;
-  const stale = (e: string) => {
-    if (e !== etag()) throw Object.assign(new Error('changed'), { status: 412 });
+  const hash = (s: string) => {
+    let h = 0;
+    for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0;
+    return (h >>> 0).toString(16);
+  };
+  const etags = {
+    policy: () => `"p-${hash(JSON.stringify(state.policy))}"`,
+    instructions: () => `"i-${hash(state.instructions)}"`,
+  };
+  const stale = (got: string, want: string) => {
+    if (got !== want) throw Object.assign(new Error('changed'), { status: 412 });
     state.info.version++;
     state.info.changed = '2026-11-12T10:00:00Z';
   };
   const api = {
-    getSettings: vi.fn(async () => ({ value: { ...state.info }, etag: etag() })),
-    getPolicy: vi.fn(async () => ({ value: structuredClone(state.policy), etag: etag() })),
+    getSettings: vi.fn(async () => ({ value: { ...state.info }, etag: `"${state.info.version}"` })),
+    getPolicy: vi.fn(async () => ({ value: structuredClone(state.policy), etag: etags.policy() })),
     patchPolicy: vi.fn(async (change: Policy, e: string) => {
-      stale(e);
+      stale(e, etags.policy());
       state.policy = nestPolicy({ ...flatPolicy(state.policy), ...flatPolicy(structuredClone(change)) });
-      return { value: structuredClone(state.policy), etag: etag() };
+      return { value: structuredClone(state.policy), etag: etags.policy() };
     }),
-    getInstructions: vi.fn(async () => ({ value: state.instructions, etag: etag() })),
+    getInstructions: vi.fn(async () => ({ value: state.instructions, etag: etags.instructions() })),
     putInstructions: vi.fn(async (t: string, e: string) => {
-      stale(e);
+      stale(e, etags.instructions());
       state.instructions = t;
-      return { value: t, etag: etag() };
+      return { value: t, etag: etags.instructions() };
     }),
   } satisfies SettingsApi;
-  return { api, state };
+  return { api, state, etags };
 }
 
 afterEach(() => {
@@ -450,7 +460,8 @@ describe('the Settings page', () => {
   // changed, never a full copy with the defaults filled in, which would keep
   // every default at today's value after a later build changes it.
   it('saves only the keys the person changed, never a full copy', async () => {
-    const { api, state } = fakeApi();
+    const { api, state, etags } = fakeApi();
+    const read = etags.policy();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     await pick(container, '[data-part="sandbox"]');
@@ -458,15 +469,16 @@ describe('the Settings page', () => {
     await click(button(container, 'Save'));
     await flush();
     expect(api.patchPolicy).toHaveBeenCalledTimes(1);
-    expect(api.patchPolicy.mock.calls[0]).toEqual([{ forbid: ['git push', 'rm'] }, '"3"']);
+    expect(api.patchPolicy.mock.calls[0]).toEqual([{ forbid: ['git push', 'rm'] }, read]);
     expect(state.policy.forbid).toEqual(['git push', 'rm']);
     expect(container.textContent).toContain('Saved.');
 
     await pick(container, '[data-part="limits"]');
     await setValue(container.querySelector('input[name="limits.max_cost_usd_per_tree"]'), '2.5');
+    const saved = etags.policy();
     await click(button(container, 'Save'));
     await flush();
-    expect(api.patchPolicy.mock.calls[1]).toEqual([{ limits: { max_cost_usd_per_tree: 2.5 } }, '"4"']);
+    expect(api.patchPolicy.mock.calls[1]).toEqual([{ limits: { max_cost_usd_per_tree: 2.5 } }, saved]);
 
     // Advanced too: the JSON is whole, the save is only what changed in it.
     await pick(container, '[data-part="advanced"]');
@@ -508,7 +520,7 @@ describe('the Settings page', () => {
     const { api, state } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    state.info.version = 9; // changed elsewhere
+    state.policy = { ...state.policy, isolation: 'copy' }; // changed elsewhere
     await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
     await click(button(container, 'Save'));
@@ -682,7 +694,7 @@ describe('the Settings page', () => {
   });
 
   it('asked to leave while a save lands, it leaves once nothing is unsaved', async () => {
-    const { api, state } = fakeApi();
+    const { api, state, etags } = fakeApi();
     const { usePage } = await import('../page');
     window.history.replaceState(null, '', '/settings');
     const Pages: React.FC = () => {
@@ -698,7 +710,7 @@ describe('the Settings page', () => {
     const held = new Promise<void>((r) => (release = r));
     api.getPolicy.mockImplementationOnce(async () => {
       await held;
-      return { value: structuredClone(state.policy), etag: `"${state.info.version}"` };
+      return { value: structuredClone(state.policy), etag: etags.policy() };
     });
     await click(button(container, 'Save'));
     await act(async () => {
@@ -792,15 +804,16 @@ describe('the Settings page', () => {
   });
 
   it('saves the instructions on Context, alone', async () => {
-    const { api, state } = fakeApi();
+    const { api, state, etags } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
+    const instructionsEtag = etags.instructions();
     await pick(container, '[data-part="context"]');
     expect((container.querySelector('textarea[name="instructions"]') as HTMLTextAreaElement).value).toBe('Be brief.');
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Be kind.');
     await click(button(container, 'Save'));
     await flush();
-    expect(api.putInstructions).toHaveBeenCalledWith('Be kind.', '"3"');
+    expect(api.putInstructions).toHaveBeenCalledWith('Be kind.', instructionsEtag);
     expect(api.patchPolicy).not.toHaveBeenCalled();
     expect(state.instructions).toBe('Be kind.');
   });
@@ -957,7 +970,10 @@ describe('the history budget on Context', () => {
   });
 
   it('saves the budget and the instructions together when both changed', async () => {
-    const { api, state } = fakeApi();
+    const { api, state, etags } = fakeApi();
+    // Each part is written with its own ETag, as read.
+    const policyEtag = etags.policy();
+    const instructionsEtag = etags.instructions();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     await pick(container, '[data-part="context"]');
@@ -965,9 +981,11 @@ describe('the history budget on Context', () => {
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Short.');
     await click(button(container, 'Save'));
     await flush();
-    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ context: { history_budget: 0.5 } });
-    expect(api.putInstructions.mock.calls[0][0]).toBe('Short.');
+    expect(api.patchPolicy).toHaveBeenCalledWith({ context: { history_budget: 0.5 } }, policyEtag);
+    expect(api.putInstructions).toHaveBeenCalledWith('Short.', instructionsEtag);
+    expect((state.policy.context as Record<string, number>).history_budget).toBe(0.5);
     expect(state.instructions).toBe('Short.');
+    expect(container.textContent).not.toContain('Changed elsewhere');
   });
 });
 
