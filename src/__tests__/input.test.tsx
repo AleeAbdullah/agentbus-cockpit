@@ -7,7 +7,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { DataSource, SavedAgent } from '../types';
-import { ev, flush, liveReplay, render } from './helpers';
+import { ev, flush, liveReplay, render, until } from './helpers';
 
 const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
 
@@ -29,13 +29,6 @@ function source(): DataSource {
   };
 }
 
-async function waitFor(check: () => boolean) {
-  for (let i = 0; i < 100 && !check(); i++) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
-  }
-}
 
 async function type(el: HTMLTextAreaElement, value: string) {
   await act(async () => {
@@ -60,7 +53,7 @@ describe('the message box', () => {
       },
     });
     const r = await render(<App dataSource={source()} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null);
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     const input = r.container.querySelector('#input') as HTMLTextAreaElement;
     expect(input.rows).toBe(1);
     expect(input.style.height).toBe('20px');
@@ -73,7 +66,7 @@ describe('the message box', () => {
 
   it('puts the agent picker and Send in one row after the text, in that order', async () => {
     const r = await render(<App dataSource={source()} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null);
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     const form = r.container.querySelector('#c-reply form')!;
     const row = form.querySelector(':scope > .box-row')!;
     expect(row).not.toBeNull();

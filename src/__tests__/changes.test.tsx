@@ -3,7 +3,7 @@
 // not yet in the person's folder, the preview in the right panel with one
 // "Apply to my folder", and each turn's own read-only Changes tab.
 import { act } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, TURN_END_POLL_MS } from '../App';
 import { UPDATE_WAITING, ApplyPanel, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
 import { LiveDataSource } from '../data/LiveDataSource';
@@ -11,8 +11,11 @@ import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, Upda
 // getWorkspaceChanges/applyWorkspace/discardWorkspace act on the session's
 // workspace; these tests build sessions without a workspace field, so the
 // cockpit falls back to the session id ('c1') as the workspace.
-import { click, ev, flush, liveReplay, panelOpen, render } from './helpers';
+import { click, ev, flush, liveReplay, panelOpen, render, untilAdvanced } from './helpers';
 import type { WorkspaceOutcome } from '../data/outcome';
+
+// A test that fakes the clock gets the real one back after it.
+afterEach(() => vi.useRealTimers());
 
 // The API's 202 reply (queued, with the event it names) and the outcome route
 // behind it: each action's result is what readOutcome gives for its event.
@@ -395,6 +398,7 @@ describe('The apply preview', () => {
   });
 
   it('an apply still queued follows its own event on the outcome route until it ends', async () => {
+    vi.useFakeTimers();
     let ended = false;
     const readOutcome = vi.fn(async (_event: string): Promise<WorkspaceOutcome> => (ended ? { state: 'applied' } : { state: 'queued' }));
     const apply = vi.fn(async () => ({ state: 'queued', event: 'ev_9' }) as ApplyState);
@@ -403,11 +407,7 @@ describe('The apply preview', () => {
     await flush();
     expect(r.container.textContent).toContain('Applying…');
     ended = true;
-    for (let i = 0; i < 50 && !r.container.textContent!.includes('Applied.'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => r.container.textContent!.includes('Applied.'), 'Applied', 5);
     expect(readOutcome).toHaveBeenCalledWith('ev_9');
     expect(readOutcome.mock.calls.every((c) => c[0] === 'ev_9')).toBe(true);
     expect(r.container.textContent).toContain('Applied. Your folder matches this session.');
@@ -701,7 +701,7 @@ describe("A turn's Changes tab", () => {
   const paths = (c: HTMLElement) => Array.from(c.querySelectorAll('.ch-path code')).map((e) => e.textContent);
 
   it('re-reads the Changes tab when the end poll sees the turn settle (no event says so)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     try {
       let page: TurnChangesPage = { count: 0, changes: [], next_before: null };
       const settledRef = { v: false };
@@ -806,6 +806,7 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
   });
 
   it('an update waiting behind a turn says so from its outcome, then "Updated" from the outcome too', async () => {
+    vi.useFakeTimers();
     let ended = false;
     const update = vi.fn(async (): Promise<UpdateState> => ({ state: 'queued', event: 'ev_u' }));
     const readOutcome = vi.fn(async (_e: string): Promise<WorkspaceOutcome> => (ended ? { state: 'updated', kind: 'workspace.updated' } : { state: 'queued' }));
@@ -817,11 +818,7 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
     expect(r.container.textContent).toContain(UPDATE_WAITING);
     expect(onRefresh).not.toHaveBeenCalled();
     ended = true;
-    for (let i = 0; i < 50 && !r.container.textContent!.includes('Updated from your folder'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => r.container.textContent!.includes('Updated from your folder'), 'Updated', 5);
     expect(r.container.textContent).toContain('Updated from your folder');
     expect(r.container.textContent).not.toContain(UPDATE_WAITING);
     expect(readOutcome.mock.calls.every((c) => c[0] === 'ev_u')).toBe(true);
@@ -831,7 +828,14 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
 
   it('an action whose outcome never comes is said, not waited on for ever', async () => {
     const { followOutcome } = await import('../data/outcome');
-    const o = await followOutcome({ state: 'queued', event: 'ev_x' }, async () => ({ state: 'queued' }), { pollMs: 1, giveUpMs: 20 });
+    vi.useFakeTimers();
+    let o: WorkspaceOutcome | undefined;
+    const done = followOutcome({ state: 'queued', event: 'ev_x' }, async () => ({ state: 'queued' }), { pollMs: 1, giveUpMs: 20 }).then((x) => (o = x));
+    // One ms short of giveUpMs it still waits; at giveUpMs it says stalled.
+    await vi.advanceTimersByTimeAsync(19);
+    expect(o).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
     expect(o).toEqual({ state: 'stalled', event: 'ev_x' });
   });
 
@@ -1027,6 +1031,7 @@ describe('Update from my folder', () => {
   });
 
   it('a Merge still waiting its turn says so, from its outcome, and is not asked for twice', async () => {
+    vi.useFakeTimers();
     const { queue, readOutcome, results } = actions();
     const update = vi.fn(async (mode?: 'merge'): Promise<UpdateState> =>
       queue(mode === 'merge' ? { state: 'queued' } : { state: 'conflict', conflicts: ['a.txt'] })
@@ -1048,11 +1053,7 @@ describe('Update from my folder', () => {
     results.set('ev_2', { state: 'merged', unresolved: ['a.txt'] });
     const markers: ApplyPreview = { ...preview, conflicts: [{ path: 'a.txt', why: 'still holds conflict markers', markers: true }] };
     await act(async () => r.root.render(panel(markers)));
-    for (let i = 0; i < 50 && !button(r.container, 'Merge'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => !!button(r.container, 'Merge'), 'Merge', 5);
     expect(button(r.container, 'Merge')!.disabled).toBe(false);
     expect(r.container.textContent).not.toContain('Merging… it is waiting its turn.');
     r.unmount();

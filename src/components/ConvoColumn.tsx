@@ -328,6 +328,8 @@ export function shortTitle(t: string): string {
 
 // How far off screen a turn's text is read ahead of it, in px.
 const NEAR_PX = 800;
+// Turns that come near the screen within this long are read in one batch.
+export const NEAR_BATCH_MS = 50;
 // How near the top of the turns held the view must come for the next older
 // page to be read, in px: about a screen ahead, so it is there before the
 // person reaches it.
@@ -1299,7 +1301,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             const batch = [...seen];
             seen.clear();
             nearRef.current?.(batch);
-          }, 50);
+          }, NEAR_BATCH_MS);
       },
       { root: msgsRef.current, rootMargin: `${NEAR_PX}px 0px` }
     );

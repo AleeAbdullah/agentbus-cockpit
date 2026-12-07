@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { ConnectStep, SubscriptionApi } from '../components/ConnectStep';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConnectStep, pollMs, SubscriptionApi } from '../components/ConnectStep';
 import { ConnectView, SubscriptionList } from '../types';
 import { connectView } from '../data/LiveDataSource';
-import { click, flush, render } from './helpers';
+import { click, flush, render, untilAdvanced } from './helpers';
+
+// A running login is read again every pollMs. The clock is the test's, so
+// each wait moves it on a poll at a time and no test waits for a real second.
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
 
 // A fake control for a login that wants the code the page shows (claude and
 // agy): it connects on c0de. No token is ever in what it answers, as the
@@ -32,14 +38,6 @@ function fakeApi(harness = 'claude', link = 'https://claude.example/oauth?code=1
   return api;
 }
 
-async function waitFor(ok: () => boolean, what: string) {
-  for (let i = 0; i < 80 && !ok(); i++) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 50));
-    });
-  }
-  if (!ok()) throw new Error('waited for ' + what);
-}
 
 const phase = (root: HTMLElement) => root.querySelector('.connect-step')?.getAttribute('data-phase');
 
@@ -100,7 +98,7 @@ describe('ConnectStep', () => {
       // Taken: the field stays closed while the login checks it.
       expect((container.querySelector('.cs-input input') as HTMLInputElement | null)?.disabled ?? true).toBe(true);
 
-      await waitFor(() => phase(container) === 'connected', 'connected');
+      await untilAdvanced(() => phase(container) === 'connected', 'connected', pollMs);
       expect(container.querySelector('.cs-status')?.textContent).toBe('connected');
       expect(container.querySelector('.cs-until')?.textContent).toBe(done);
       expect(container.querySelector('.cs-connect')?.textContent).toBe('Connect again');
@@ -190,7 +188,7 @@ describe('ConnectStep', () => {
     expect(again.disabled).toBe(false);
     fail = false;
     // The poll cannot read the login: it failed, and Try again comes back.
-    await waitFor(() => phase(container) === 'failed', 'failed');
+    await untilAdvanced(() => phase(container) === 'failed', 'failed', pollMs);
     expect(container.querySelector('.cs-why')?.textContent).toContain('no login was started');
     expect(container.querySelector('.cs-connect')?.textContent).toBe('Try again');
     noLogin(container, 'claude.example');
@@ -234,7 +232,7 @@ describe('ConnectStep', () => {
     await flush();
     await type(container.querySelector('.cs-input input') as HTMLInputElement, 'wrong');
     await click(container.querySelector('.cs-input button'));
-    await waitFor(() => phase(container) === 'failed', 'failed');
+    await untilAdvanced(() => phase(container) === 'failed', 'failed', pollMs);
     expect(container.querySelector('.cs-why')?.textContent).toBe(why);
     noLogin(container, 'claude.example');
   });
@@ -251,7 +249,7 @@ describe('ConnectStep', () => {
     });
     await type(container.querySelector('.cs-input input') as HTMLInputElement, 'c0de');
     await click(container.querySelector('.cs-input button'));
-    await waitFor(() => phase(container) !== 'connecting', 'the connect ended');
+    await untilAdvanced(() => phase(container) !== 'connecting', 'the connect ended', pollMs);
     expect(phase(container)).toBe('connected');
     expect(container.querySelector('.cs-connect')?.textContent).toBe('Connect again');
     noLogin(container, 'claude.example');
@@ -326,7 +324,7 @@ describe('ConnectStep', () => {
     await flush();
     await type(container.querySelector('.cs-input input') as HTMLInputElement, 'wrong');
     await click(container.querySelector('.cs-input button'));
-    await waitFor(() => phase(container) === 'failed', 'failed');
+    await untilAdvanced(() => phase(container) === 'failed', 'failed', pollMs);
     expect(container.querySelector('.cs-status')?.textContent).toBe('code rejected');
     expect(container.querySelector('.cs-why')?.textContent).toBe(why);
     expect(container.querySelector('.cs-connect')?.textContent).toBe('Try again');
@@ -356,7 +354,7 @@ describe('ConnectStep', () => {
     expect(container.querySelector('.cs-connect')).toBeNull();
     await click(container.querySelector('.cs-cancel'));
     expect(api.cancel).toHaveBeenCalledWith('claude');
-    await waitFor(() => phase(container) === 'not-connected', 'not connected');
+    await untilAdvanced(() => phase(container) === 'not-connected', 'not connected', pollMs);
     expect(container.querySelector('.cs-why')).toBeNull();
     expect(container.querySelector('.cs-connect')?.textContent).toBe('Connect');
     noLogin(container, 'claude.example');
@@ -383,7 +381,7 @@ describe('ConnectStep', () => {
       btn.click();
     });
     expect(cancels).toBe(1);
-    await waitFor(() => phase(container) === 'connected', 'connected');
+    await untilAdvanced(() => phase(container) === 'connected', 'connected', pollMs);
     expect(container.textContent).not.toContain('no login is running');
   });
 
@@ -401,7 +399,7 @@ describe('ConnectStep', () => {
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => {
       throw new Error('control could not be reached');
     });
-    await waitFor(() => phase(container) === 'failed', 'failed');
+    await untilAdvanced(() => phase(container) === 'failed', 'failed', pollMs);
     await act(async () => release());
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => ({ harness: 'claude', state: 'running' as const, output: ['https://claude.example/a'], paste: true }));
     await click(container.querySelector('.cs-connect'));
@@ -425,7 +423,7 @@ describe('ConnectStep', () => {
     // Held from the click until that login ends.
     expect((container.querySelector('.cs-cancel') as HTMLButtonElement).disabled).toBe(true);
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => ({ harness: 'claude', state: 'connected' as const, output: [], paste: false }));
-    await waitFor(() => phase(container) === 'connected', 'connected');
+    await untilAdvanced(() => phase(container) === 'connected', 'connected', pollMs);
     await act(async () => refuse(new Error('no login is running for claude')));
     await flush();
     expect(phase(container)).toBe('connected');
@@ -447,7 +445,7 @@ describe('ConnectStep', () => {
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => ({
       harness: 'claude', state: 'failed' as const, output: [], paste: false, cancelled: true, error: 'the connect was cancelled',
     }));
-    await waitFor(() => phase(container) === 'not-connected', 'ended');
+    await untilAdvanced(() => phase(container) === 'not-connected', 'ended', pollMs);
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => ({ harness: 'claude', state: 'running' as const, output: ['https://claude.example/b'], paste: true }));
     await click(container.querySelector('.cs-connect'));
     await flush();
@@ -505,7 +503,7 @@ describe('ConnectStep', () => {
     await click(container.querySelector('.cs-input button'));
     expect(api.input).toHaveBeenCalledTimes(1);
     await click(container.querySelector('.cs-cancel'));
-    await waitFor(() => phase(container) === 'not-connected', 'ended');
+    await untilAdvanced(() => phase(container) === 'not-connected', 'ended', pollMs);
     (api as { get: SubscriptionApi['get'] }).get = vi.fn(async () => ({ harness: 'claude', state: 'running' as const, output: ['https://claude.example/b'], paste: true }));
     await click(container.querySelector('.cs-connect'));
     await flush();
@@ -642,7 +640,7 @@ describe('ConnectStep with a device login', () => {
     list = {
       subscriptions: [{ harness: 'codex', connected: true, renews: true, expired: false, expires_at: '2026-11-20T00:00:00Z' }],
     };
-    await waitFor(() => phase(container) === 'connected', 'connected');
+    await untilAdvanced(() => phase(container) === 'connected', 'connected', pollMs);
     expect(container.querySelector('.cs-until')?.textContent).toBe('renews automatically');
     expect(container.textContent).not.toContain('ABCD-EFGH2');
     noLogin(container, 'auth.example');

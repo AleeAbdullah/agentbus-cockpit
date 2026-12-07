@@ -98,7 +98,7 @@ interface Draft {
 const draftKey = (id: number) => `draft-${id}`;
 
 // The longest wait before the sessions are fetched again after an event.
-const LIST_REFRESH_MS = 500;
+export const LIST_REFRESH_MS = 500;
 
 // How often a running turn of the shown session is read, to see it end.
 export const TURN_END_POLL_MS = 2000;

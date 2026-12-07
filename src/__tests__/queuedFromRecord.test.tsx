@@ -10,7 +10,7 @@ import { createEmptyUsage, neverStarted } from '../data/turns';
 import { ApiTurn, QueueSource } from '../data/jobs';
 import { SavedAgent, SessionDetail } from '../types';
 import { CockpitEvent } from '../types';
-import { click, ev, flush, liveReplay, render, shownSession } from './helpers';
+import { click, ev, flush, liveReplay, render, shownSession, untilAdvanced } from './helpers';
 
 const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
 const session = { id: 'p', title: 'p', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
@@ -72,6 +72,7 @@ describe('queued turns from the record', () => {
   });
 
   it('through the app: a queued turn of the shown session in the turn list shows with its text, and Cancel stops it', async () => {
+    vi.useFakeTimers();
     const lr = liveReplay(
       [
         ev({ session: 'p', kind: 'session.registered', agent: 'claude', folder: '/w' }),
@@ -85,11 +86,11 @@ describe('queued turns from the record', () => {
     let list: ApiTurn[] = [{ id: 'Tq', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'queued', ahead: 1, asked: '2026-12-01T10:00:00Z' }];
     const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list, stop: async () => {} };
     const r = await render(<App dataSource={lr.source} queue={queue} />);
-    for (let i = 0; i < 100 && !(shownSession(r.container) === 'p' && r.container.querySelector('.tb.pending.queued .bubble')?.textContent === 'queued by another agent'); i++) {
-      await act(async () => {
-        await new Promise((d) => setTimeout(d, 20));
-      });
-    }
+    await untilAdvanced(
+      () => shownSession(r.container) === 'p' && r.container.querySelector('.tb.pending.queued .bubble')?.textContent === 'queued by another agent',
+      'the queued turn with its text',
+      queue.pollMs!
+    );
     expect(prompts(r.container)).toEqual(['queued by another agent']);
     await click(rows(r.container)[0].querySelector('.pend-cancel'));
     await flush();
@@ -108,15 +109,11 @@ describe('queued turns from the record', () => {
     ];
     return liveReplay([...one('p'), ...one('q')], { listAgents: async () => SAVED, ...extra });
   };
-  const wait = async (ok: () => boolean) => {
-    for (let i = 0; i < 100 && !ok(); i++) {
-      await act(async () => {
-        await new Promise((d) => setTimeout(d, 20));
-      });
-    }
-  };
+  // The queue is read every pollMs (10) of the test's clock.
+  const wait = (ok: () => boolean, what: string) => untilAdvanced(ok, what, 10);
 
   it('while another session loads, the conversation on screen shows only its own queued turns, and Cancel and the prompt read stay with it', async () => {
+    vi.useFakeTimers();
     let release: () => void = () => {};
     const gate = new Promise<void>((res) => (release = res));
     const getTurnText = vi.fn(async (_s: string, id: string) => ({ prompt: `text of ${id}` }));
@@ -135,13 +132,19 @@ describe('queued turns from the record', () => {
     ];
     const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list, stop: async () => {} };
     const r = await render(<App dataSource={lr.source} queue={queue} />);
-    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'));
+    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'), 'the session row');
     await click(r.container.querySelector('#sessions [data-session="p"]'));
-    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).length === 1);
+    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).length === 1, 'p with its queued turn');
     expect(prompts(r.container)).toEqual(['text of Qp']);
     // Pick q: its turns are still loading, so p stays on screen.
     await click(r.container.querySelector('#sessions [data-session="q"]'));
-    await wait(() => false || getTurnText.mock.calls.length > 5);
+    // Twenty refreshes of the queue while q loads.
+    for (let i = 0; i < 20; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await flush();
+    }
     expect(shownSession(r.container)).toBe('p');
     // p's column shows p's queued turn only, and q's was never read for it.
     expect(prompts(r.container)).toEqual(['text of Qp']);
@@ -151,7 +154,7 @@ describe('queued turns from the record', () => {
     expect(stopTurn).toHaveBeenCalledWith('Qp');
     expect(stopTurn).not.toHaveBeenCalledWith('Qq');
     release();
-    await wait(() => shownSession(r.container) === 'q');
+    await wait(() => shownSession(r.container) === 'q', 'q shown');
     expect(shownSession(r.container)).toBe('q');
     r.unmount();
   });
@@ -200,6 +203,7 @@ describe('queued turns from the record', () => {
   });
 
   it('a prompt read that failed is tried again on the next refresh of the queue, and a read that worked is not asked for twice', async () => {
+    vi.useFakeTimers();
     let calls = 0;
     const getTurnText = vi.fn(async (_s: string, id: string) => {
       if (id === 'Qp' && ++calls === 1) throw new Error('network');
@@ -213,9 +217,9 @@ describe('queued turns from the record', () => {
     // The same two queued turns on every refresh: nothing else changes.
     const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list.map((t) => ({ ...t })), stop: async () => {} };
     const r = await render(<App dataSource={lr.source} queue={queue} />);
-    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'));
+    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'), 'the session row');
     await click(r.container.querySelector('#sessions [data-session="p"]'));
-    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).includes('text of Qp'));
+    await wait(() => shownSession(r.container) === 'p' && prompts(r.container).includes('text of Qp'), 'the text read again');
     expect(prompts(r.container)).toEqual(['text of Qp', 'text of Qp2']);
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(getTurnText.mock.calls.filter(([, id]) => id === 'Qp2').length).toBe(1);

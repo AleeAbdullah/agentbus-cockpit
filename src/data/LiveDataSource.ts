@@ -160,6 +160,9 @@ export function connectView(data: Partial<ConnectView>): ConnectView {
   };
 }
 
+// How often a folder the machine is still checking is asked about again.
+export const FOLDER_CHECK_POLL_MS = 500;
+
 // Uses the client API, as its OpenAPI description (/api/v0/openapi.json) says.
 export class LiveDataSource implements DataSource {
   private baseUrl: string;
@@ -176,7 +179,7 @@ export class LiveDataSource implements DataSource {
     this.retryBaseMs = config.retryBaseMs ?? 1000;
     this.retryMaxMs = config.retryMaxMs ?? 30000;
     this.idleMs = config.idleMs ?? 45000;
-    this.folderCheckPollMs = config.folderCheckPollMs ?? 500;
+    this.folderCheckPollMs = config.folderCheckPollMs ?? FOLDER_CHECK_POLL_MS;
     this.folderCheckTimeoutMs = config.folderCheckTimeoutMs ?? 30000;
   }
 

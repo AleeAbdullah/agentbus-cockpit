@@ -105,7 +105,7 @@ describe('live status on screen', () => {
   // after run.ended, and no event says so. The cockpit reads the turn
   // until the service says it ended, then shows it finished.
   it('a turn whose reply is in reads finished once its job has ended, with no event after run.ended', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     let jobEnded = false;
     const reads: string[] = [];
     const extra: Partial<DataSource> = {

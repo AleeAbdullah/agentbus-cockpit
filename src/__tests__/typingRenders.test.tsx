@@ -32,7 +32,10 @@ import { createEmptyUsage } from '../data/turns';
 import { SessionDetail, Turn } from '../types';
 import { render, unmountAll } from './helpers';
 
-const LONG = 1148;
+// Long enough that a re-render of every turn would show, and counted, so
+// the claim (no turn renders again) holds at any length: 300, not the 1,148
+// of the session that showed it, keeps the test quick on a loaded machine.
+const LONG = 300;
 const onSelectTurn = () => {};
 
 function turn(i: number, fields: Partial<Turn> = {}): Turn {

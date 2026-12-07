@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { signInOf } from '../components/SignInDot';
 import { CockpitEvent, DataSource, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
-import { choose, click, ev, flush, liveReplay, render, unmountAll } from './helpers';
+import { choose, click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
 
 const SAVED: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -69,15 +69,6 @@ function source(subs: SubscriptionList = SUBS, agents: () => SavedAgent[] = () =
   return { src, listSubscriptions };
 }
 
-async function waitFor(check: () => boolean, what: string) {
-  for (let i = 0; i < 100; i++) {
-    if (check()) return;
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
-  }
-  throw new Error('timed out waiting for ' + what);
-}
 
 const rowDot = (c: HTMLElement, id: string) => c.querySelector(`#agents [data-agent="${id}"] .signin-dot`) as HTMLElement | null;
 const sendDot = (c: HTMLElement) => c.querySelector('#c-reply .next-agent-at .signin-dot') as HTMLElement | null;
@@ -126,7 +117,7 @@ describe('the sign-in dot in the cockpit', () => {
   it('marks each saved agent green or yellow, with a title that says which', async () => {
     const { src } = source();
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => rowDot(r.container, 'codex') !== null, 'the dots');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
     const ok = rowDot(r.container, 'claude')!;
     expect(ok.getAttribute('data-signin')).toBe('ok');
     expect(ok.classList.contains('pending')).toBe(false);
@@ -143,7 +134,7 @@ describe('the sign-in dot in the cockpit', () => {
   it('turns an OpenRouter agent green when a key is set in Settings', async () => {
     const { src } = source({ ...SUBS, api_keys: { openrouter: { set: true } } });
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => rowDot(r.container, 'or') !== null, 'the dot');
+    await until(() => rowDot(r.container, 'or') !== null, 'the dot');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('ok');
     expect(rowDot(r.container, 'or')!.getAttribute('title')).toBe('OpenRouter key is set');
   });
@@ -151,7 +142,7 @@ describe('the sign-in dot in the cockpit', () => {
   it('opens Settings on Keys when clicked, without picking the agent', async () => {
     const { src, listSubscriptions } = source();
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => rowDot(r.container, 'codex') !== null, 'the dots');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
     // Codex is picked, as the newest session ran on it; the dot is clicked
     // on another agent's row.
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
@@ -161,7 +152,7 @@ describe('the sign-in dot in the cockpit', () => {
     expect(window.location.pathname).toBe('/settings');
     // An OpenRouter agent's dot opens Keys, where its key is set.
     expect(window.location.hash).toBe('#keys');
-    await waitFor(() => r.container.querySelector('[data-part="keys"]') !== null, 'the Keys tab');
+    await until(() => r.container.querySelector('[data-part="keys"]') !== null, 'the Keys tab');
     expect(r.container.querySelector('[data-part="keys"]')!.getAttribute('aria-current')).toBe('true');
     expect(r.container.querySelector('.pg-main .colhead')!.textContent).toContain('Keys');
     // Back on the cockpit, the subscriptions are read again.
@@ -169,7 +160,7 @@ describe('the sign-in dot in the cockpit', () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await waitFor(() => rowDot(r.container, 'codex') !== null, 'the cockpit again');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the cockpit again');
     expect(listSubscriptions.mock.calls.length).toBeGreaterThan(reads);
     expect(r.container.querySelector('#agents [data-agent="or"]')!.classList.contains('on')).toBe(false);
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
@@ -180,7 +171,7 @@ describe('the sign-in dot in the cockpit', () => {
     const { src } = source(SUBS);
     src.listSubscriptions = async () => subs;
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => rowDot(r.container, 'or') !== null, 'the dot');
+    await until(() => rowDot(r.container, 'or') !== null, 'the dot');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
     await click(rowDot(r.container, 'or'));
     await flush();
@@ -191,7 +182,7 @@ describe('the sign-in dot in the cockpit', () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await waitFor(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'ok', 'the dot turning green');
+    await until(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'ok', 'the dot turning green');
     // And removed: the read says so, and the dot turns yellow again.
     await click(rowDot(r.container, 'or'));
     await flush();
@@ -200,13 +191,13 @@ describe('the sign-in dot in the cockpit', () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await waitFor(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'no', 'the dot turning yellow');
+    await until(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'no', 'the dot turning yellow');
   });
 
   it('opens Settings on its first part from the Settings link', async () => {
     const { src } = source();
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => rowDot(r.container, 'codex') !== null, 'the dots');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
     const link = [...r.container.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Settings')!;
     await act(async () => {
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
@@ -219,7 +210,7 @@ describe('the sign-in dot in the cockpit', () => {
     const { src } = source();
     // A plan agent's dot opens Machines, where each machine's login is.
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => sendDot(r.container) !== null, 'the send-box dot');
+    await until(() => sendDot(r.container) !== null, 'the send-box dot');
     expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
     expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not signed in on mac');
     await choose(r.container, 'next_agent', 'claude');

@@ -2,7 +2,7 @@
 // A shell turn or command is named by the program it runs: the first word of
 // its line after env assignments and a path, from one small table, with a
 // verb "running" for any other.
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { liveStatus } from '../data/liveStatus';
 import { programOf } from '../data/program';
@@ -10,6 +10,13 @@ import { createEmptyUsage } from '../data/turns';
 import { AskedWork } from '../data/askedWork';
 import { CockpitEvent, SessionDetail } from '../types';
 import { ev, render } from './helpers';
+
+// The test's own clock: work started 5 s ago reads 5 s however slow the run.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 12, 0, 0));
+});
+afterEach(() => vi.useRealTimers());
 
 describe('the program a line runs', () => {
   it('is its first word, after env assignments and a path', () => {
@@ -61,7 +68,7 @@ describe('the Waiting on list names a command by its program', () => {
     const row = r.container.querySelector('.wait-row[data-type="command"]')!;
     expect(row.querySelector('.wait-cmd')!.textContent!.trim()).toBe('coderabbit');
     expect(row.querySelector('.wait-cmd')!.getAttribute('title')).toBe(line);
-    expect(row.querySelector('.asked-line')!.textContent).toMatch(/^reviewing · \ds$/);
+    expect(row.querySelector('.asked-line')!.textContent).toBe('reviewing · 5s');
     expect(row.querySelector('svg')).toBeNull();
     expect(row.textContent!.toLowerCase()).not.toContain('starting shell');
     r.unmount();

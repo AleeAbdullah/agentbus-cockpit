@@ -124,8 +124,10 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
-  it('thousands of nested quotes or lists render, the deepest as text', async () => {
-    const r = await md('>'.repeat(3000) + ' deep\n\n' + Array.from({ length: 2000 }, (_, n) => `${'  '.repeat(n)}- x`).join('\n'));
+  // 300 levels: ten times the nesting cap and three times the most the test
+  // allows, so a parse without the cap fails it the same way thousands did.
+  it('nesting far past the cap, in quotes or lists, renders, the deepest as text', async () => {
+    const r = await md('>'.repeat(300) + ' deep\n\n' + Array.from({ length: 300 }, (_, n) => `${'  '.repeat(n)}- x`).join('\n'));
     let q = r.container.querySelector('blockquote');
     let levels = 0;
     while (q) {

@@ -2,7 +2,7 @@
 // Commands agents handed to AgentBus (run_command): found through their ons,
 // read by id until they end, shown in the asking session and on the Runners page.
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMMAND_ENDED, CommandLine, OUTPUT_KEPT } from '../components/CommandLine';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { WorkspacesApi } from '../components/Workspaces';
@@ -13,7 +13,12 @@ import { buildTurns, createEmptyUsage } from '../data/turns';
 import { RunnerInfo, SessionDetail, WorkspaceRow } from '../types';
 import { click, ev, flush, render, unmountAll, MachinesView } from './helpers';
 
-const now = Date.now();
+// The test's own clock: "2m 5s ago" stays 2m 5s however long the run takes.
+const now = Date.UTC(2026, 11, 1, 12, 0, 0);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+});
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
 const cmd = (id: string, f: Partial<ApiCommand> = {}): ApiCommand => ({
   id,
@@ -49,7 +54,7 @@ describe('finding commands', () => {
   });
 
   it('reads each command until it ends, then keeps it as it ended, after its on is gone', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ now });
     let state: ApiCommand = cmd('c_1');
     const src: QueueSource = { address: 'x', listTurns: async () => [], stop: async () => {}, getCommand: vi.fn(async () => state) };
     let view: CommandsView | undefined;
@@ -280,7 +285,7 @@ describe('Waiting on: everything a session waits for, above the message box', ()
 
 describe('a service that no longer serves /api/v0/commands/{id} (410)', () => {
   it('the command is forgotten: nothing shows, and it is not read again', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ now });
     const calls: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -344,7 +349,7 @@ describe('Stop on a command the service answers 410 for', () => {
   });
 
   it('a row already showing for it is dropped on the next read, and it is not read again', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({ now });
     const svc = service();
     const src = new TurnsClient('http://svc', 't');
     let view: CommandsView | undefined;

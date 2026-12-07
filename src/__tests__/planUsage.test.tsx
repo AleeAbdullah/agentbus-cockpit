@@ -10,7 +10,7 @@ import { App } from '../App';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { isReset, leftNow, planLine, shortLabel, shortLine, stale, usageOf, windowLabel } from '../components/PlanUsage';
 import { CockpitEvent, DataSource, PlanReading, SavedAgent, SubscriptionList } from '../types';
-import { ev, liveReplay, render, unmountAll } from './helpers';
+import { ev, flushTurns, liveReplay, render, unmountAll, until } from './helpers';
 
 // Local times, so the line reads the same in every time zone.
 const now = new Date(2026, 10, 14, 10, 0);
@@ -157,38 +157,26 @@ describe("reading usage at a turn's end", () => {
   ];
   const done = (session: string, t: string) => ev({ session, kind: 'turn.completed', turn: t, exchange: `x-${t}`, outcome: 'finished' });
 
-  async function settle(check: () => boolean, what: string) {
-    for (let i = 0; i < 100; i++) {
-      if (check()) return;
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
-    }
-    throw new Error('timed out waiting for ' + what);
-  }
-
   it("reads again on a subscription turn's turn.completed, and not on an API-key one's", async () => {
     const live = liveReplay([]);
     const listSubscriptions = vi.fn(async () => subs([fiveHour]));
     const src: DataSource = { ...live.source, listAgents: async () => [claude], listSubscriptions };
     const r = await render(<App dataSource={src} />);
-    await settle(() => listSubscriptions.mock.calls.length >= 1, 'the first read');
-    await settle(() => r.container.querySelector('#agents .quota') !== null, 'the bar');
+    await until(() => listSubscriptions.mock.calls.length >= 1, 'the first read');
+    await until(() => r.container.querySelector('#agents .quota') !== null, 'the bar');
     const before = listSubscriptions.mock.calls.length;
 
     // An API-key agent's turn: no read.
     for (const e of turn('s2', 'T2', 'api')) await act(async () => live.push(e));
     await act(async () => live.push(done('s2', 'T2')));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 30));
-    });
+    await flushTurns();
     expect(listSubscriptions.mock.calls.length).toBe(before);
 
     // A subscription agent's turn: read at its end.
     for (const e of turn('s1', 'T1')) await act(async () => live.push(e));
     expect(listSubscriptions.mock.calls.length).toBe(before);
     await act(async () => live.push(done('s1', 'T1')));
-    await settle(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
+    await until(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
   });
 });
 

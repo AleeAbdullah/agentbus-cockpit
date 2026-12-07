@@ -7,7 +7,7 @@ import { BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen 
 import { SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
-import { click, ev, flush, jsonl, panelOpen, render, unmountAll } from './helpers';
+import { click, ev, flush, jsonl, panelOpen, render, unmountAll, until } from './helpers';
 
 // The policy as GET /api/v0/settings/permissions sends it on 0.6's
 // defaults, every value filled, with forbid set.
@@ -671,10 +671,7 @@ describe('the Settings page', () => {
     await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Leave without saving')!);
     // Leaving goes back to where Back went (the browser's move ends in a
     // later task), adding no entry of its own.
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(container.querySelector('#cockpit-shown')).not.toBeNull();
+    await until(() => container.querySelector('#cockpit-shown') !== null, 'the cockpit, once Back has moved');
     expect(window.location.pathname).toBe('/');
     expect(window.history.length).toBe(entries);
     expect(ask()).toBeNull();

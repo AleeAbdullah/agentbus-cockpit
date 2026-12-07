@@ -3,6 +3,7 @@ import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
 import { MachinesProps, useMachines } from '../components/MachinesTab';
+import { onTestFailed, vi } from 'vitest';
 
 let n = 0;
 // A minimal event. Time advances one second per call so durations are stable.
@@ -64,11 +65,73 @@ export async function click(el: Element | null | undefined): Promise<void> {
   });
 }
 
+// The timer this module saw when it loaded, before any test faked the clock.
+// A zero wait on it is one turn of the event loop, never a measure of time, so
+// flush and until move on under fake timers too. It is the only real timer the
+// tests use (noWallClock.test.ts holds them to that).
+const loopTurn = globalThis.setTimeout.bind(globalThis);
+
+// Run fn on the next turn of the event loop, as a source that answers later
+// than the call that asked would.
+export function nextTurn(fn: () => void): void {
+  loopTurn(fn, 0);
+}
+
 // Let pending promises and effects settle.
 export async function flush(): Promise<void> {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => loopTurn(r, 0));
   });
+}
+
+// Let n turns of the event loop pass: for a check that something does not
+// happen. It counts turns, not milliseconds, so a slow machine runs the same
+// steps; a step that waits on a timer needs the fake clock moved instead.
+export async function flushTurns(n = 10): Promise<void> {
+  for (let i = 0; i < n; i++) await flush();
+}
+
+// Wait until check holds, one turn of the event loop at a time. It has no
+// deadline of its own: a wait that never ends is ended by the run's backstop
+// (testTimeout in vite.config.ts), and the failure names what it waited for.
+// Time the code needs to move comes from the test's fake clock, never from here.
+export async function until(check: () => boolean, what: string): Promise<void> {
+  let done = false;
+  onTestFailed(() => {
+    if (!done) console.error(`still waiting for ${what}`);
+  });
+  while (!check()) await flush();
+  done = true;
+}
+
+// jsdom sends the popstate of history.back() on a later task. Counted from
+// load, so a test waits for the one its own step caused.
+let popstates = 0;
+if (typeof window !== 'undefined') window.addEventListener('popstate', () => popstates++);
+
+// Do a step that goes Back (the browser's, or the cockpit's own back button),
+// and wait for its popstate to have reached the page.
+export async function untilPopstate(step: () => Promise<void> | void, what: string): Promise<void> {
+  const before = popstates;
+  await step();
+  await until(() => popstates > before, what);
+  await flush();
+}
+
+// As until, under vi.useFakeTimers: each turn also moves the fake clock on by
+// stepMs, for code that waits on its own timers (a retry, a poll) on the way.
+export async function untilAdvanced(check: () => boolean, what: string, stepMs: number): Promise<void> {
+  let done = false;
+  onTestFailed(() => {
+    if (!done) console.error(`still waiting for ${what}`);
+  });
+  while (!check()) {
+    await flush();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(stepMs);
+    });
+  }
+  done = true;
 }
 
 // The parent's side of a RightPanel selection, as App keeps it: every select

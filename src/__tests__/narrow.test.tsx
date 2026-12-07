@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { click, ev, flush, jsonl, render, unmountAll } from './helpers';
+import { click, ev, flush, jsonl, render, unmountAll, untilPopstate } from './helpers';
 
 // Two sessions, each with one finished turn.
 function source() {
@@ -32,17 +32,7 @@ function setNarrow(narrow: boolean) {
 
 // The browser's Back: jsdom sends popstate on a later task.
 async function browserBack() {
-  await act(async () => {
-    window.history.back();
-    await new Promise((r) => setTimeout(r, 20));
-  });
-}
-
-// Wait for a popstate the cockpit's own back button caused.
-async function settle() {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
-  });
+  await untilPopstate(() => act(async () => window.history.back()), 'the popstate of Back');
 }
 
 const app = (c: HTMLElement) => c.querySelector('#app') as HTMLElement;
@@ -79,8 +69,7 @@ describe('narrow screen: one column at a time', () => {
     expect(window.history.state).toEqual({ column: 'turn' });
 
     // The panel's back button is the browser's Back.
-    await click(c.querySelector('#p-head .col-back'));
-    await settle();
+    await untilPopstate(() => click(c.querySelector('#p-head .col-back')), 'the popstate of the back button');
     expect(column(c)).toBe('convo');
     expect(app(c).classList.contains('panel')).toBe(false);
 
@@ -97,8 +86,7 @@ describe('narrow screen: one column at a time', () => {
     await click(c.querySelectorAll('#sessions button.sess')[0]);
     await flush();
     expect(column(c)).toBe('convo');
-    await click(c.querySelector('#c-head .col-back'));
-    await settle();
+    await untilPopstate(() => click(c.querySelector('#c-head .col-back')), 'the popstate of the back button');
     expect(column(c)).toBe('sessions');
   });
 
@@ -113,10 +101,13 @@ describe('narrow screen: one column at a time', () => {
     await click(c.querySelector('#convo .tb.pick'));
     await flush();
     expect(column(c)).toBe('turn');
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await new Promise((res) => setTimeout(res, 20));
-    });
+    await untilPopstate(
+      () =>
+        act(async () => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        }),
+      'the popstate of Esc'
+    );
     expect(column(c)).toBe('convo');
     expect(window.history.state).toEqual({ column: 'convo' });
   });

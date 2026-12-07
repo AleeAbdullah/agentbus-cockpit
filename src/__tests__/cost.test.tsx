@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
-import { App } from '../App';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App, LIST_REFRESH_MS } from '../App';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { applyList, countedIn, isNewerList } from '../data/sessionList';
@@ -222,8 +222,11 @@ describe('list against stream ordering (by store and seq)', () => {
 
 describe('live rows in the app', () => {
   // Session a is shown; b is not. The stream starts from a snapshot at seq 10.
-  // Each list refresh takes the next list from `lists`.
+  // Each list refresh takes the next list from `lists`. The clock is the
+  // test's: a refresh comes when the test moves it on LIST_REFRESH_MS.
+  afterEach(() => vi.useRealTimers());
   async function setup() {
+    vi.useFakeTimers();
     const events = [
       ev({ seq: 1, session: 'a', kind: 'session.registered', agent: 'claude', folder: '/w' }),
       ev({ seq: 2, session: 'a', kind: 'turn.started', turn: 'A1', exchange: 'ax1', text: 'first' }),
@@ -262,10 +265,10 @@ describe('live rows in the app', () => {
     const send = async (e: Partial<CockpitEvent> & { kind: string }) => {
       await act(async () => push!(ev(e)));
     };
-    // b is not shown, so its events schedule one list refresh after 500 ms.
+    // b is not shown, so its events schedule one list refresh after LIST_REFRESH_MS.
     const refresh = async () => {
       await act(async () => {
-        await new Promise((res) => setTimeout(res, 600));
+        await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
       });
       await flush();
     };
@@ -330,7 +333,9 @@ describe('live rows in the app', () => {
 });
 
 describe('switching sessions', () => {
+  afterEach(() => vi.useRealTimers());
   it('a list landing mid-switch keeps the old session fresh counts, not its old detail', async () => {
+    vi.useFakeTimers();
     const events = [
       ev({ seq: 1, session: 'a', kind: 'session.registered', agent: 'claude', folder: '/w' }),
       ev({ seq: 2, session: 'a', kind: 'turn.started', turn: 'A1', exchange: 'ax1', text: 'first' }),
@@ -374,7 +379,7 @@ describe('switching sessions', () => {
     lists.push({ store: 'st', seq: 11, sessions: rowsAt(2) });
     await act(async () => push!(ev({ seq: 11, session: 'a', kind: 'turn.started', turn: 'A2', exchange: 'ax2', text: 'second' })));
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 600));
+      await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
     });
     await flush();
     expect(turnsOf('a')).toContain('2 turns');

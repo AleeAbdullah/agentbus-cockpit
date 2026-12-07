@@ -8,7 +8,7 @@ import { App } from '../App';
 import { ARCHIVE_RUNNING } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { recordFileName, recordText } from '../data/exportRecord';
-import { click, ev, flush, liveReplay, render } from './helpers';
+import { click, ev, flush, liveReplay, render, untilPopstate } from './helpers';
 
 const finished = [
   ev({ seq: 1, session: 'c1', kind: 'session.registered', agent: 'claude', folder: '/w' }),
@@ -202,10 +202,7 @@ describe('Export', () => {
       await flush();
       await click(r.container.querySelector('#c-head .c-export'));
       expect(signal!.aborted).toBe(false);
-      await click(r.container.querySelector('#c-head .col-back'));
-      await act(async () => {
-        await new Promise((res) => setTimeout(res, 20));
-      });
+      await untilPopstate(() => click(r.container.querySelector('#c-head .col-back')), 'the popstate of the back button');
       expect(signal!.aborted).toBe(true);
       r.unmount();
     } finally {

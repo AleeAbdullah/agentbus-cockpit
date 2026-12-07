@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isClosed, LiveDataSource, turnError } from '../data/LiveDataSource';
 import { CockpitEvent, SessionSummary } from '../types';
-import { ev } from './helpers';
+import { ev, flush, until, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -35,7 +35,10 @@ const summary = {
   usage: { input_tokens: 1, output_tokens: 1 },
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('LiveDataSource', () => {
   const sessionEvents = [
@@ -399,7 +402,7 @@ describe('LiveDataSource', () => {
     const got: CockpitEvent[] = [];
     const handed: SessionSummary[][] = [];
     const stop = src.subscribe!((e) => got.push(e), (sessions) => handed.push(sessions));
-    await vi.waitFor(() => expect(got).toHaveLength(1));
+    await until(() => got.length === 1, 'the event');
     stop();
 
     const streams = calls.filter((c) => c.startsWith('/api/v0/events'));
@@ -415,6 +418,7 @@ describe('LiveDataSource', () => {
   });
 
   it('R2#6 a failed fetch or a broken stream reconnects from the last store and seq, and stops on unsubscribe', async () => {
+    vi.useFakeTimers();
     const streams: string[] = [];
     let attempt = 0;
     const enc = new TextEncoder();
@@ -432,7 +436,10 @@ describe('LiveDataSource', () => {
           const body = new ReadableStream<Uint8Array>({
             start(c) {
               c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
-              setTimeout(() => c.error(new TypeError('network error')), 5);
+            },
+            // The reader took the event and asks for more: the connection breaks.
+            pull(c) {
+              c.error(new TypeError('network error'));
             },
           });
           return new Response(body, { status: 200 });
@@ -443,14 +450,16 @@ describe('LiveDataSource', () => {
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20 });
     const got: CockpitEvent[] = [];
     const stop = src.subscribe((e) => got.push(e));
-    await vi.waitFor(() => expect(got.map((e) => e.seq)).toEqual([21, 22]), { timeout: 2000 });
+    await untilAdvanced(() => got.length === 2, 'both events', 5);
+    expect(got.map((e) => e.seq)).toEqual([21, 22]);
     expect(streams[0]).toContain('after=20');
     expect(streams[1]).toContain('after=20');
     expect(streams[2]).toContain('store=st_1');
     expect(streams[2]).toContain('after=21');
     stop();
     const count = streams.length;
-    await new Promise((r) => setTimeout(r, 60));
+    // Long past the longest retry wait: no new try.
+    await vi.advanceTimersByTimeAsync(1000);
     expect(streams.length).toBe(count);
   });
 
@@ -473,7 +482,7 @@ describe('LiveDataSource', () => {
     await src.getSessions(); // the App's own earlier read, at seq 20
     const handed: SessionSummary[][] = [];
     const stop = src.subscribe(() => {}, (sessions) => handed.push(sessions));
-    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    await until(() => streams.length === 1, 'the stream');
     stop();
     expect(handed).toHaveLength(1);
     const after = new URLSearchParams(streams[0]).get('after');
@@ -552,7 +561,9 @@ describe('closed and error fields, read before and after the service gives them'
 });
 
 describe('a stream that goes silent', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // The clock is the test's: idleMs passes when the test moves it, however
+  // slow the machine.
+  beforeEach(() => vi.useFakeTimers());
 
   // The service restarted behind a proxy, or the laptop slept: the connection
   // stays open and sends nothing, not even the ping that comes every 15 s.
@@ -583,7 +594,15 @@ describe('a stream that goes silent', () => {
     const got: CockpitEvent[] = [];
     const states: boolean[] = [];
     const stop = src.subscribe((e) => got.push(e), undefined, (up) => states.push(up));
-    await vi.waitFor(() => expect(got.map((e) => e.seq)).toEqual([21, 22]), { timeout: 2000 });
+    await until(() => got.length === 1, 'the first event');
+    // Silent for one ms short of idleMs: still open.
+    await vi.advanceTimersByTimeAsync(39);
+    expect(streams).toHaveLength(1);
+    expect(states).toEqual([true]);
+    // idleMs reached: closed, said to be down, and opened again after the retry wait.
+    await vi.advanceTimersByTimeAsync(1);
+    await untilAdvanced(() => got.length === 2, 'the event after the reconnect', 5);
+    expect(got.map((e) => e.seq)).toEqual([21, 22]);
     expect(streams[1]).toContain('store=st_1');
     expect(streams[1]).toContain('after=21');
     expect(states.slice(0, 3)).toEqual([true, false, true]);
@@ -592,8 +611,8 @@ describe('a stream that goes silent', () => {
 
   it('a ping keeps it open', async () => {
     const streams: string[] = [];
+    const pings: ReadableStreamDefaultController<Uint8Array>[] = [];
     const enc = new TextEncoder();
-    const timers: ReturnType<typeof setInterval>[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
@@ -602,12 +621,8 @@ describe('a stream that goes silent', () => {
         streams.push(url.search);
         const body = new ReadableStream<Uint8Array>({
           start(c) {
-            const t = setInterval(() => c.enqueue(enc.encode(': ping\n\n')), 10);
-            timers.push(t);
-            init?.signal?.addEventListener('abort', () => {
-              clearInterval(t);
-              c.error(new DOMException('aborted', 'AbortError'));
-            });
+            pings.push(c);
+            init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
           },
         });
         return new Response(body, { status: 200 });
@@ -616,10 +631,15 @@ describe('a stream that goes silent', () => {
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20, idleMs: 40 });
     const states: boolean[] = [];
     const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => states.length === 1, 'the stream open');
+    // A ping every 30 ms for 300 ms: never idleMs (40) without one.
+    for (let t = 0; t < 10; t++) {
+      await vi.advanceTimersByTimeAsync(30);
+      pings[0].enqueue(enc.encode(': ping\n\n'));
+      await flush();
+    }
     expect(streams).toHaveLength(1);
     expect(states).toEqual([true]);
     stop();
-    timers.forEach(clearInterval);
   });
 });

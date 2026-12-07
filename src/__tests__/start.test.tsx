@@ -4,10 +4,10 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, TURN_END_POLL_MS } from '../App';
-import { TOO_LATE } from '../components/ConvoColumn';
+import { NEAR_BATCH_MS, TOO_LATE } from '../components/ConvoColumn';
 import { checkConnection } from '../data/connection';
 import { isAgentBusCopy } from '../data/folders';
-import { LiveDataSource } from '../data/LiveDataSource';
+import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
 import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession } from './helpers';
@@ -1039,6 +1039,7 @@ describe('New session: name, no first message, folders', () => {
   });
 
   it('a typed folder the machine is still checking shows as checking; the session starts only after the 201', async () => {
+    vi.useFakeTimers();
     let n = 0;
     const svc = fakeService({
       sessions: [row('s1')],
@@ -1059,8 +1060,9 @@ describe('New session: name, no first message, folders', () => {
     expect((dialog.querySelector('button.nd-start') as HTMLButtonElement).disabled).toBe(true);
     expect(dialog.querySelector('button.nd-start')?.textContent).toBe('Checking…');
     expect(sessionBody(svc)).toBeUndefined();
+    // The machine's next answer comes at the next poll.
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 600));
+      await vi.advanceTimersByTimeAsync(FOLDER_CHECK_POLL_MS);
     });
     await settle();
     expect(workspacePosts(svc)).toHaveLength(2);
@@ -1075,6 +1077,7 @@ describe('New session: name, no first message, folders', () => {
   });
 
   it('a typed folder the machine refuses after checking shows the refusal; nothing is created', async () => {
+    vi.useFakeTimers();
     let n = 0;
     const svc = fakeService({
       sessions: [row('s1')],
@@ -1088,8 +1091,9 @@ describe('New session: name, no first message, folders', () => {
     const { r, dialog } = await openDialog(svc);
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/nope');
     await submitForm(dialog);
+    // The machine's next answer comes at the next poll.
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 600));
+      await vi.advanceTimersByTimeAsync(FOLDER_CHECK_POLL_MS);
     });
     await settle();
     const back = r.container.querySelector('.new-dialog')!;
@@ -1517,7 +1521,7 @@ describe('The prompt box', () => {
   });
 
   it('a queued turn that started is not offered for a retry', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const running = oneTurn('s1', 'first').slice(0, 2);
     const svc = fakeService({
       sessions: [row('s1', { resumable: false, open: true })],
@@ -1564,7 +1568,7 @@ describe('The prompt box', () => {
   });
 
   it('a message queued behind nothing waits like any message, and names the runner only after a few seconds', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const svc = fakeService({
       sessions: [row('s1', { resumable: true })],
       events: { s1: oneTurn('s1', 'first') },
@@ -1739,7 +1743,7 @@ describe('The prompt box', () => {
   });
 
   it('a queued message whose turn ends without starting shows as failed, with why', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const running = oneTurn('s1', 'first').slice(0, 2);
     const svc = fakeService({
       sessions: [row('s1', { resumable: false, open: true })],
@@ -2773,9 +2777,9 @@ describe('what the cockpit asks the service for (performance, 2026-11-28)', () =
     // The clock is the test's, not the machine's. The end poll (every
     // TURN_END_POLL_MS) reads the same URL as a turn's text, so with a real
     // clock a slow run added one read per 2 s it took and the count wandered
-    // (31 to 38). Only the intervals are faked, so this poll ticks when the
-    // test advances them; the timeouts stay real for the test's own waits.
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    // (31 to 38). Every timer is faked, so each poll and wait moves only when
+    // the test advances the clock.
+    vi.useFakeTimers();
     // The browser tells the chat which turns are near the screen; here the
     // test does, as a scroll would.
     const observed: { cb: IntersectionObserverCallback; els: Element[] }[] = [];
@@ -2808,7 +2812,7 @@ describe('what the cockpit asks the service for (performance, 2026-11-28)', () =
     const io = observed[observed.length - 1];
     await act(async () => {
       io.cb(io.els.slice(0, 3).map((target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry), io as never);
-      await new Promise((done) => setTimeout(done, 80));
+      await vi.advanceTimersByTimeAsync(NEAR_BATCH_MS);
     });
     await settle();
     expect(bubbles().slice(0, 3)).toEqual(['message 1', 'message 2', 'message 3']);

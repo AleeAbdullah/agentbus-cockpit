@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 // A turn header's grey line: the agent, the model once, then the call count.
 // How the line breaks is in turnHeadCss.test.ts.
-import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { turnHeadFacts } from '../components/ConvoColumn';
 import { CockpitEvent, DataSource, SavedAgent } from '../types';
-import { ev, liveReplay, render } from './helpers';
+import { ev, liveReplay, render, until } from './helpers';
 
 const MODEL = 'deepseek/deepseek-v4.1-flash';
 const SAVED: SavedAgent[] = [
@@ -30,11 +29,7 @@ async function header(model: string): Promise<string> {
   const base = liveReplay(events(model));
   const src: DataSource = { ...base.source, listAgents: async () => SAVED };
   const r = await render(<App dataSource={src} />);
-  for (let i = 0; i < 100 && !r.container.querySelector('#convo .tb-h span'); i++) {
-    await act(async () => {
-      await new Promise((res) => setTimeout(res, 10));
-    });
-  }
+  await until(() => !!r.container.querySelector('#convo .tb-h span'), 'the turn header');
   const text = r.container.querySelector('#convo .tb-h')!.textContent!;
   r.unmount();
   return text;

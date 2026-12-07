@@ -7,7 +7,7 @@ import { App } from '../App';
 import { QueueSource } from '../data/jobs';
 import { createEmptyUsage, sessionAgents } from '../data/turns';
 import { CockpitEvent, DataSource, SavedAgent, SessionSummary } from '../types';
-import { choose, click, ev, flush, liveReplay, optionsOf, render } from './helpers';
+import { choose, click, ev, flush, liveReplay, optionsOf, render, until } from './helpers';
 
 const SAVED: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -40,15 +40,6 @@ function source(events: CockpitEvent[]) {
   return { src, sendMessage, push: base.push };
 }
 
-async function waitFor(check: () => boolean, what: string) {
-  for (let i = 0; i < 100; i++) {
-    if (check()) return;
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
-  }
-  throw new Error('timed out waiting for ' + what);
-}
 
 async function setValue(el: Element | null, value: string) {
   if (!el) throw new Error('no field');
@@ -71,7 +62,7 @@ describe('switching agent per message', () => {
   it('names the agent of each turn in its header', async () => {
     const { src } = source(mixed());
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelectorAll('#convo .tb-agent').length === 2, 'the turns');
+    await until(() => r.container.querySelectorAll('#convo .tb-agent').length === 2, 'the turns');
     const names = [...r.container.querySelectorAll('#convo .tb-agent')].map((x) => x.textContent);
     expect(names).toEqual(['Claude Code · haiku', 'Codex']);
     r.unmount();
@@ -80,7 +71,7 @@ describe('switching agent per message', () => {
   it('offers the saved agents beside Send, on the latest turn’s agent, and sends a picked one', async () => {
     const { src, sendMessage } = source(mixed());
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     const pick = r.container.querySelector('#c-reply .next-agent') as HTMLButtonElement;
     expect((await optionsOf(r.container, 'next_agent')).map((o) => o[1])).toEqual(['Claude Code', 'Claude Code · haiku', 'Codex']);
     expect(pick.value).toBe('codex');
@@ -89,7 +80,7 @@ describe('switching agent per message', () => {
     // The same agent is named too: every message names the agent in the
     // box, which starts as the conversation's last.
     await send(r.container, 'one more');
-    await waitFor(() => sendMessage.mock.calls.length === 1, 'the first send');
+    await until(() => sendMessage.mock.calls.length === 1, 'the first send');
     expect(sendMessage.mock.calls[0]).toEqual(['s1', { prompt: 'one more', agent: 'codex', idempotency_key: expect.stringMatching(/^cockpit-msg-/) }]);
 
     r.unmount();
@@ -98,11 +89,11 @@ describe('switching agent per message', () => {
   it('sends the picked agent when it differs from the session’s', async () => {
     const { src, sendMessage } = source(mixed());
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     await choose(r.container, 'next_agent', 'a_haiku');
     expect((r.container.querySelector('#c-reply textarea') as HTMLTextAreaElement).placeholder).toBe('Message Claude Code · haiku…');
     await send(r.container, 'back to haiku');
-    await waitFor(() => sendMessage.mock.calls.length === 1, 'the send');
+    await until(() => sendMessage.mock.calls.length === 1, 'the send');
     expect(sendMessage.mock.calls[0]).toEqual(['s1', { prompt: 'back to haiku', agent: 'a_haiku', idempotency_key: expect.stringMatching(/^cockpit-msg-/) }]);
     r.unmount();
   });
@@ -116,11 +107,11 @@ describe('switching agent per message', () => {
       stop: async () => undefined,
     };
     const r = await render(<App dataSource={src} queue={queue} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     await choose(r.container, 'next_agent', 'a_haiku');
     await send(r.container, 'back to haiku');
     // With a queue too, a message is POST /api/v0/turns: the one path.
-    await waitFor(() => sendMessage.mock.calls.length === 1, 'the send');
+    await until(() => sendMessage.mock.calls.length === 1, 'the send');
     expect((sendMessage.mock.calls[0] as unknown[])[1]).toMatchObject({ agent: 'a_haiku', prompt: 'back to haiku' });
     r.unmount();
   });
@@ -132,7 +123,7 @@ describe('switching agent per message', () => {
     src.getHarnesses = async () => [{ name: 'claude', found: true }, { name: 'codex', found: true }];
     src.createAgent = async () => SAVED[0];
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     await choose(r.container, 'next_agent', 'a_haiku');
     // The agent is removed; the list is read again when the agents form closes.
     list = SAVED.filter((a) => a.id !== 'a_haiku');
@@ -143,10 +134,10 @@ describe('switching agent per message', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     });
-    await waitFor(() => (r.container.querySelector('#c-reply .next-agent') as HTMLButtonElement).value === 'codex', 'the new list');
+    await until(() => (r.container.querySelector('#c-reply .next-agent') as HTMLButtonElement).value === 'codex', 'the new list');
     expect((await optionsOf(r.container, 'next_agent')).length).toBe(2);
     await send(r.container, 'still here?');
-    await waitFor(() => sendMessage.mock.calls.length === 1, 'the send');
+    await until(() => sendMessage.mock.calls.length === 1, 'the send');
     expect((sendMessage.mock.calls[0] as unknown[])[1]).toEqual({ prompt: 'still here?', agent: 'codex', idempotency_key: expect.stringMatching(/^cockpit-msg-/) });
     r.unmount();
   });
@@ -157,7 +148,7 @@ describe('switching agent per message', () => {
     const events = mixed().map((e) => (e.turn === 'T2' && e.kind === 'turn.started' ? { ...e, agent_id: 'a_gone' } : e));
     const { src, sendMessage } = source(events);
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     const pick = r.container.querySelector('#c-reply .next-agent') as HTMLButtonElement;
     expect(pick.value).toBe('');
     expect(pick.textContent).toContain('Pick an agent');
@@ -170,7 +161,7 @@ describe('switching agent per message', () => {
     await choose(r.container, 'next_agent', 'codex');
     expect((r.container.querySelector('#c-reply button.go') as HTMLButtonElement).disabled).toBe(false);
     await send(r.container, 'hi');
-    await waitFor(() => sendMessage.mock.calls.length === 1, 'the send');
+    await until(() => sendMessage.mock.calls.length === 1, 'the send');
     expect((sendMessage.mock.calls[0] as unknown[])[1]).toMatchObject({ agent: 'codex', prompt: 'hi' });
     r.unmount();
   });
@@ -181,14 +172,14 @@ describe('switching agent per message', () => {
     src.getHarnesses = async () => [{ name: 'claude', found: true }];
     src.createAgent = async () => SAVED[0];
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .add-first') !== null, 'the add button');
+    await until(() => r.container.querySelector('#c-reply .add-first') !== null, 'the add button');
     expect(r.container.querySelector('#c-reply .add-first')!.textContent).toBe('Add an agent first');
     await setValue(r.container.querySelector('#c-reply textarea'), 'hi');
     expect((r.container.querySelector('#c-reply button.go') as HTMLButtonElement).disabled).toBe(true);
     await send(r.container, 'hi');
     expect(sendMessage).not.toHaveBeenCalled();
     await click(r.container.querySelector('#c-reply .add-first'));
-    await waitFor(() => r.container.querySelector('.agent-form') !== null, 'the agents form');
+    await until(() => r.container.querySelector('.agent-form') !== null, 'the agents form');
     r.unmount();
   });
 
@@ -200,9 +191,9 @@ describe('switching agent per message', () => {
       throw new Error('agent "codex" was removed; pick another (GET /api/v0/agents lists them)');
     });
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     await send(r.container, 'still there?');
-    await waitFor(() => !!r.container.querySelector('.tb.pending.failed .form-error'), 'the refusal');
+    await until(() => !!r.container.querySelector('.tb.pending.failed .form-error'), 'the refusal');
     expect(r.container.querySelector('.tb.pending.failed .form-error')!.textContent).toBe('agent "Codex" was removed; pick another');
     r.unmount();
   });
@@ -215,12 +206,12 @@ describe('switching agent per message', () => {
       throw new Error('agent "codex" was removed; pick another');
     });
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
+    await until(() => r.container.querySelector('#c-reply .next-agent') !== null, 'the picker');
     await send(r.container, 'hi');
-    await waitFor(() => !!r.container.querySelector('.tb.pending.failed'), 'the refusal');
+    await until(() => !!r.container.querySelector('.tb.pending.failed'), 'the refusal');
     await choose(r.container, 'next_agent', 'a_haiku');
     await send(r.container, 'hi');
-    await waitFor(() => sendMessage.mock.calls.length === 2, 'the second send');
+    await until(() => sendMessage.mock.calls.length === 2, 'the second send');
     await act(async () => {
       for (const e of [
         ev({ session: 's1', kind: 'turn.started', turn: 'T3', text: 'hi', agent: 'claude', agent_id: 'a_haiku', folder: '/w' }),
@@ -230,7 +221,7 @@ describe('switching agent per message', () => {
       ])
         push(e);
     });
-    await waitFor(() => r.container.querySelectorAll('#convo .tb-agent').length === 3, 'the new turn');
+    await until(() => r.container.querySelectorAll('#convo .tb-agent').length === 3, 'the new turn');
     const failed = r.container.querySelector('#convo .tb.pending.failed')!;
     expect(failed).not.toBeNull();
     const turns = [...r.container.querySelectorAll('#convo .tb:not(.pending)')];
@@ -248,7 +239,7 @@ describe('Send', () => {
   it('is one button, with no menu offering what is not built (Fork)', async () => {
     const { src } = source(mixed());
     const r = await render(<App dataSource={src} />);
-    await waitFor(() => r.container.querySelector('#c-reply .go') !== null, 'Send');
+    await until(() => r.container.querySelector('#c-reply .go') !== null, 'Send');
     expect(r.container.querySelector('#c-reply .send-mode')).toBeNull();
     expect(r.container.querySelector('#c-reply')!.textContent).not.toMatch(/Fork|coming soon/);
     r.unmount();
