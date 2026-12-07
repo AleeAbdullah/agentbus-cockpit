@@ -275,13 +275,22 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   }, [loadAgents, loadHarnesses]);
 
   const chosen = agents?.find((a) => a.id === agent);
-  const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
+  const filled = (w: Where | null): w is Where => !!w && ('ref' in w || w.path.trim() !== '');
   const hasWhere = wheres.every(filled);
   // Several folders are one per row, on one machine: the service refuses the
   // same folder twice, and folders of two machines.
   const keyOf = (w: Where | null) => (!w ? '' : 'ref' in w ? `ref:${w.ref}` : `path:${cleanPath(w.path)}`);
+  const sameFolder = (a: Where, b: Where) => {
+    if ('ref' in a && 'ref' in b) return a.ref === b.ref;
+    const aPath = 'path' in a ? a.path : folderPaths?.get(a.ref);
+    const bPath = 'path' in b ? b.path : folderPaths?.get(b.ref);
+    return aPath !== undefined && bPath !== undefined && cleanPath(aPath) === cleanPath(bPath);
+  };
   // A row whose folder an earlier row already has is refused in place.
-  const isDup = (i: number) => filled(wheres[i]) && wheres.slice(0, i).some((x) => keyOf(x) === keyOf(wheres[i]));
+  const isDup = (i: number) => {
+    const row = wheres[i];
+    return filled(row) && wheres.slice(0, i).some((earlier) => filled(earlier) && sameFolder(earlier, row));
+  };
   const twice = several && wheres.some((_, i) => isDup(i));
   const rowMachines = new Set(wheres.flatMap((w) => (w && 'ref' in w && w.machine ? [w.machine] : [])));
   const mixed = several && rowMachines.size > 1;

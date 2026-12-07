@@ -2920,6 +2920,26 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     r.unmount();
   });
 
+  it.each([true, false])('marks a picked folder and its typed path as duplicates (typed first: %s)', async (typedFirst) => {
+    const { r, dialog, svc } = await open();
+    const path = '/Users/ana/Sites/./r3/';
+    const pick = () => click(buttons(dialog).find((b) => b.title === '/Users/ana/Sites/r3'));
+    const type = (name: string, value = path) => setValue(dialog.querySelector(`input[name="${name}"]`), value);
+    if (typedFirst) await type('folder');
+    else await pick();
+    await click(dialog.querySelector('.nd-add-folder'));
+    if (typedFirst) await pick();
+    else await type('folder-2');
+
+    expect(dialog.querySelector('.nd-dup')?.textContent).toBe('This folder is already in the list.');
+    expect(dialog.querySelector('input[name="folder-2"]')?.getAttribute('aria-invalid')).toBe('true');
+    await click(dialog.querySelector('.nd-start'));
+    expect(workspaceBody(svc)).toBeUndefined();
+    await type('folder-2', '/Users/ana/career/r3');
+    expect(dialog.querySelector('.nd-dup')).toBeNull();
+    r.unmount();
+  });
+
   it('typing shows every listed folder that matches, recent or not; nothing matching leaves the recent ones', async () => {
     const { r, dialog } = await open();
     const input = dialog.querySelector('input[name="folder"]');
